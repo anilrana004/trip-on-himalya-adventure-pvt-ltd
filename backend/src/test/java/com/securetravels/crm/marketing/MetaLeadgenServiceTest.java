@@ -258,6 +258,7 @@ class MetaLeadgenServiceTest {
 
         var req = org.mockito.ArgumentCaptor.forClass(com.securetravels.crm.lead.dto.LeadCreateRequest.class);
         verify(leadService).createFromMeta(req.capture(), any(), eq(leadgenId));
+        assertThat(req.getValue().customerName()).isEqualTo("Meta test lead");
         assertThat(req.getValue().mobileNumber()).isEqualTo(placeholder);
         assertThat(req.getValue().remarks()).contains("PHONE_UNVERIFIED");
         assertThat(req.getValue().source()).isEqualTo(Lead.Source.INSTAGRAM);

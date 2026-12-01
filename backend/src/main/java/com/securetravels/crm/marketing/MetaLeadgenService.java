@@ -172,9 +172,7 @@ public class MetaLeadgenService {
                     name = ((first == null ? "" : first) + " " + (last == null ? "" : last)).trim();
                 }
             }
-            if (name == null || name.isBlank()) {
-                name = "Meta Lead " + event.getMetaLeadId();
-            }
+            name = cleanMetaDisplayName(name, event.getMetaLeadId());
 
             String phoneRaw = firstPresent(fields,
                     "phone_number", "phone", "mobile_number", "mobile", "contact_number",
@@ -337,6 +335,31 @@ public class MetaLeadgenService {
             }
         }
         return null;
+    }
+
+    /**
+     * Meta organic test payloads wrap values like
+     * {@code <test lead: dummy data for full_name>} — OWASP text sanitize would
+     * strip that to blank. Normalize before persist so the desk always has a name.
+     */
+    static String cleanMetaDisplayName(String raw, String metaLeadId) {
+        String fallback = "Meta Lead " + (metaLeadId == null || metaLeadId.isBlank() ? "unknown" : metaLeadId);
+        if (raw == null || raw.isBlank()) {
+            return fallback;
+        }
+        String t = raw.trim();
+        String lower = t.toLowerCase(Locale.ROOT);
+        if (lower.contains("dummy data for") || lower.startsWith("<test lead")) {
+            return "Meta test lead";
+        }
+        if (t.startsWith("<") && t.endsWith(">") && t.length() > 2) {
+            t = t.substring(1, t.length() - 1).trim();
+            lower = t.toLowerCase(Locale.ROOT);
+            if (lower.startsWith("test lead") || lower.contains("dummy data")) {
+                return "Meta test lead";
+            }
+        }
+        return t.isBlank() ? fallback : t;
     }
 
     /**
