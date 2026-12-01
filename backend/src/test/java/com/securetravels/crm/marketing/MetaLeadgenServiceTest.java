@@ -222,6 +222,60 @@ class MetaLeadgenServiceTest {
     }
 
     @Test
+    void metaDummyPhoneStillCreatesCrmLeadWithPlaceholder() throws Exception {
+        String leadgenId = "40762647526666847";
+        ObjectNode webhook = mapper.createObjectNode();
+        webhook.put("object", "page");
+        ObjectNode change = webhook.putArray("entry").addObject().putArray("changes").addObject();
+        change.put("field", "leadgen");
+        ObjectNode value = change.putObject("value");
+        value.put("leadgen_id", leadgenId);
+        value.put("page_id", "page1");
+        value.put("form_id", "form1");
+        byte[] raw = mapper.writeValueAsBytes(webhook);
+
+        ObjectNode leadJson = mapper.createObjectNode();
+        leadJson.put("id", leadgenId);
+        leadJson.put("platform", "ig");
+        ArrayNode fieldData = leadJson.putArray("field_data");
+        fieldData.addObject().put("name", "full_name").putArray("values").add("<test lead: dummy data for full_name>");
+        fieldData.addObject().put("name", "phone_number").putArray("values")
+                .add("<test lead: dummy data for phone_number>");
+        fieldData.addObject().put("name", "email").putArray("values").add("test@meta.com");
+        when(graph.get(eq("leadgen.get"), eq(leadgenId), eq(leadgenId), anyMap())).thenReturn(leadJson);
+
+        UUID crmId = UUID.randomUUID();
+        String placeholder = MetaLeadgenService.syntheticIndianMobile(leadgenId);
+        LeadResponse response = new LeadResponse(
+                crmId, "Meta Test", placeholder, placeholder, "test@meta.com",
+                Lead.Source.INSTAGRAM, null, null, null, 1, null, null, null, null, null,
+                Lead.Status.NEW, Lead.Heat.COLD, null, null, null, null, null, true, null, Instant.now(),
+                null, null, null, 0, Instant.now(), Instant.now());
+        when(leadService.createFromMeta(any(), any(), eq(leadgenId)))
+                .thenReturn(new LeadService.LeadIngestResult(response, false));
+
+        service.ingest(raw, HmacSigner.sign(SECRET, raw));
+
+        var req = org.mockito.ArgumentCaptor.forClass(com.securetravels.crm.lead.dto.LeadCreateRequest.class);
+        verify(leadService).createFromMeta(req.capture(), any(), eq(leadgenId));
+        assertThat(req.getValue().mobileNumber()).isEqualTo(placeholder);
+        assertThat(req.getValue().remarks()).contains("PHONE_UNVERIFIED");
+        assertThat(req.getValue().source()).isEqualTo(Lead.Source.INSTAGRAM);
+        var saved = org.mockito.ArgumentCaptor.forClass(MetaLeadgenEvent.class);
+        verify(events, org.mockito.Mockito.atLeastOnce()).save(saved.capture());
+        assertThat(saved.getValue().getStatus()).isEqualTo(MetaLeadgenEvent.Status.PROCESSED);
+    }
+
+    @Test
+    void syntheticIndianMobileIsStableAndValidShape() {
+        String a = MetaLeadgenService.syntheticIndianMobile("lead_abc");
+        String b = MetaLeadgenService.syntheticIndianMobile("lead_abc");
+        String c = MetaLeadgenService.syntheticIndianMobile("lead_xyz");
+        assertThat(a).isEqualTo(b).matches("^9\\d{9}$");
+        assertThat(c).isNotEqualTo(a).matches("^9\\d{9}$");
+    }
+
+    @Test
     void verifySubscriptionRejectsBlankChallenge() {
         assertThatThrownBy(() -> service.verifySubscription("subscribe", "verify-me", "  "))
                 .isInstanceOf(WebhookSignatureException.class);

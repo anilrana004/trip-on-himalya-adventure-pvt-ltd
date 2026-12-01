@@ -177,16 +177,23 @@ public class MetaLeadgenService {
             }
 
             String phoneRaw = firstPresent(fields,
-                    "phone_number", "phone", "mobile_number", "mobile", "contact_number");
+                    "phone_number", "phone", "mobile_number", "mobile", "contact_number",
+                    "work_phone_number", "phone_number_with_country_code");
             String digits = PhoneUtils.normalize(phoneRaw);
+            boolean phonePlaceholder = false;
             if (digits == null) {
-                event.markFailed("Lead has no valid Indian mobile number");
-                events.save(event);
-                log.warn("[meta-leadgen] rejected metaLeadId={} — invalid/missing phone", event.getMetaLeadId());
-                return;
+                // Never drop a paid Meta lead because of dummy/test/intl phone —
+                // create the CRM row with a stable synthetic Indian mobile and flag it.
+                digits = syntheticIndianMobile(event.getMetaLeadId());
+                phonePlaceholder = true;
+                log.info("[meta-leadgen] using placeholder mobile for metaLeadId={} (raw phone unusable)",
+                        event.getMetaLeadId());
             }
 
             String email = firstPresent(fields, "email", "email_address");
+            if (email != null && (email.isBlank() || !email.contains("@"))) {
+                email = null;
+            }
             Lead.Source source = resolveSource(leadJson.path("platform").asText(null), fields);
             String destination = firstPresent(fields,
                     "destination", "trek", "trek_name", "trip", "trip_name", "package",
@@ -197,6 +204,14 @@ public class MetaLeadgenService {
             }
 
             String remarks = buildRemarks(event, fields);
+            if (phonePlaceholder) {
+                String note = "PHONE_UNVERIFIED: Meta phone missing or not Indian mobile"
+                        + (phoneRaw == null || phoneRaw.isBlank() ? "" : "; raw_present=yes");
+                remarks = remarks == null || remarks.isBlank() ? note : remarks + "; " + note;
+                if (remarks.length() > 5000) {
+                    remarks = remarks.substring(0, 5000);
+                }
+            }
 
             LeadCreateRequest request = new LeadCreateRequest(
                     name,
@@ -322,6 +337,30 @@ public class MetaLeadgenService {
             }
         }
         return null;
+    }
+
+    /**
+     * Stable unique Indian-looking mobile derived from Meta lead id so CRM
+     * validation/dedupe still works when Meta sends dummy or non-IN phones.
+     */
+    static String syntheticIndianMobile(String metaLeadId) {
+        String seed = metaLeadId == null ? "unknown" : metaLeadId.trim();
+        try {
+            MessageDigest md = MessageDigest.getInstance("SHA-256");
+            byte[] hash = md.digest(seed.getBytes(StandardCharsets.UTF_8));
+            long n = 0;
+            for (int i = 0; i < 8; i++) {
+                n = (n << 8) | (hash[i] & 0xffL);
+            }
+            long nine = Math.floorMod(n, 1_000_000_000L);
+            return "9" + String.format(Locale.ROOT, "%09d", nine);
+        } catch (Exception ex) {
+            String digits = seed.replaceAll("[^0-9]", "");
+            if (digits.length() < 9) {
+                digits = String.format(Locale.ROOT, "%09d", Math.floorMod(seed.hashCode(), 1_000_000_000));
+            }
+            return "9" + digits.substring(digits.length() - 9);
+        }
     }
 
     private static String text(JsonNode node, String field) {
