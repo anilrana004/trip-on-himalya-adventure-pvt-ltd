@@ -28,26 +28,41 @@ function kindOf(n: NotificationItem): Toast["kind"] {
   return "other";
 }
 
-/** Soft chime via Web Audio (no asset file). No-ops if locked/muted. */
-function playChime() {
+/** Short musical motif via Web Audio (no asset file). No-ops if locked/muted. */
+function playNotifyMusic() {
   if (!isNotifySoundEnabled() || !isAudioUnlocked()) return;
   try {
     const Ctx = window.AudioContext || (window as unknown as { webkitAudioContext?: typeof AudioContext }).webkitAudioContext;
     if (!Ctx) return;
     const ctx = new Ctx();
-    const osc = ctx.createOscillator();
-    const gain = ctx.createGain();
-    osc.type = "sine";
-    osc.frequency.setValueAtTime(880, ctx.currentTime);
-    osc.frequency.exponentialRampToValueAtTime(660, ctx.currentTime + 0.12);
-    gain.gain.setValueAtTime(0.0001, ctx.currentTime);
-    gain.gain.exponentialRampToValueAtTime(0.08, ctx.currentTime + 0.02);
-    gain.gain.exponentialRampToValueAtTime(0.0001, ctx.currentTime + 0.28);
-    osc.connect(gain);
-    gain.connect(ctx.destination);
-    osc.start();
-    osc.stop(ctx.currentTime + 0.3);
     void ctx.resume();
+
+    // Soft major arpeggio (E5 → G#5 → B5 → E6) — more “music” than a single beep.
+    const notes = [
+      { freq: 659.25, at: 0, dur: 0.22 },
+      { freq: 830.61, at: 0.14, dur: 0.22 },
+      { freq: 987.77, at: 0.28, dur: 0.26 },
+      { freq: 1318.51, at: 0.46, dur: 0.38 },
+    ];
+
+    for (const note of notes) {
+      const osc = ctx.createOscillator();
+      const gain = ctx.createGain();
+      osc.type = "triangle";
+      osc.frequency.setValueAtTime(note.freq, ctx.currentTime + note.at);
+      const t0 = ctx.currentTime + note.at;
+      gain.gain.setValueAtTime(0.0001, t0);
+      gain.gain.exponentialRampToValueAtTime(0.07, t0 + 0.03);
+      gain.gain.exponentialRampToValueAtTime(0.0001, t0 + note.dur);
+      osc.connect(gain);
+      gain.connect(ctx.destination);
+      osc.start(t0);
+      osc.stop(t0 + note.dur + 0.02);
+    }
+
+    window.setTimeout(() => {
+      void ctx.close().catch(() => undefined);
+    }, 1200);
   } catch {
     /* browser blocked */
   }
@@ -55,7 +70,7 @@ function playChime() {
 
 /**
  * Polls the notification feed (no WebSocket in this CRM).
- * Shows toast pop-ups for due follow-ups and inbound messages; optional chime.
+ * Shows toast pop-ups for due follow-ups and inbound messages; optional music cue.
  */
 export function LiveAlerts() {
   const router = useRouter();
@@ -76,7 +91,7 @@ export function LiveAlerts() {
   const unlock = useCallback(() => {
     markAudioUnlocked();
     setNeedUnlock(false);
-    playChime();
+    playNotifyMusic();
   }, []);
 
   useEffect(() => {
@@ -118,9 +133,9 @@ export function LiveAlerts() {
           link: n.link,
           kind,
         });
-        if (kind === "message") playChime();
       }
       if (fresh.length) {
+        playNotifyMusic();
         saveSeenNotificationIds(seenRef.current);
         setToasts((prev) => [...fresh, ...prev].slice(0, 5));
       }
@@ -163,9 +178,9 @@ export function LiveAlerts() {
           type="button"
           onClick={toggleSound}
           className="rounded-full border border-slate-200 bg-white/95 px-3 py-1 text-[11px] font-semibold text-slate-600 shadow"
-          title={soundOn ? "Mute message sounds" : "Unmute message sounds"}
+          title={soundOn ? "Mute notification music" : "Unmute notification music"}
         >
-          {soundOn ? "Sound on" : "Sound muted"}
+          {soundOn ? "Music on" : "Music muted"}
         </button>
       </div>
       {toasts.map((t) => (

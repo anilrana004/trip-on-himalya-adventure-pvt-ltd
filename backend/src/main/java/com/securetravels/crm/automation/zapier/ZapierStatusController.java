@@ -52,32 +52,30 @@ public class ZapierStatusController {
     public Map<String, Object> status() {
         boolean eventsHook = httpsConfigured(props.getZapier().getEventsHookUrl());
         boolean eventsEnabled = props.getZapier().isEventsEnabled();
-        boolean emailHook = httpsConfigured(props.getEmail().getZapierHookUrl());
-        boolean waHook = httpsConfigured(props.getWhatsApp().getZapierHookUrl());
         boolean leadSecret = configuredSecret(props.getWebhook().getSecret());
 
         Map<String, Object> out = new LinkedHashMap<>();
         out.put("hooks", List.of(
                 hook("events", "Lifecycle alerts (lead / SLA / quote / book)",
-                        eventsHook, eventsHook && eventsEnabled,
+                        false, false,
                         "ZAPIER_EVENTS_HOOK_URL",
-                        "Catch Hook → Slack / Gmail",
-                        eventsEnabled ? null : "Paused by ZAPIER_EVENTS_ENABLED=false (URL kept for rollback)"),
+                        "Permanently removed — native notify / EmailGateway",
+                        "Zapier retired; do not restore Catch Hook"),
                 hook("emailCampaigns", "Bulk email campaigns",
-                        emailHook, false,
+                        false, false,
                         "ZAPIER_EMAIL_HOOK_URL",
-                        "Retired — CRM SendGate only",
-                        "Campaigns force INLINE; hook URL kept unused"),
+                        "Permanently removed — CRM SendGate INLINE only",
+                        "Zapier retired"),
                 hook("whatsappCampaigns", "Bulk WhatsApp campaigns",
-                        waHook, false,
+                        false, false,
                         "ZAPIER_WHATSAPP_HOOK_URL",
-                        "Retired — CRM SendGate only",
-                        "Campaigns force INLINE; hook URL kept unused"),
+                        "Permanently removed — CRM SendGate INLINE only",
+                        "Zapier retired"),
                 hook("facebookInbound", "Lead intake (HMAC webhook)",
                         leadSecret, leadSecret,
                         "WEBHOOK_SECRET + POST /api/webhook/lead",
                         "Storefront / signed partners → CRM webhook",
-                        "Meta Lead Ads use /api/webhook/meta when META_* + ingest enabled")
+                        "Meta Lead Ads use native /api/webhook/meta (Zapier Z1 removed)")
         ));
 
         Map<String, Object> nativePath = new LinkedHashMap<>();
@@ -85,13 +83,13 @@ public class ZapierStatusController {
         nativePath.put("whatsappMode", props.getWhatsApp().getMode().name());
         nativePath.put("leadWebhookSecretConfigured", leadSecret);
         nativePath.put("defaultCampaignDelivery", "INLINE");
-        nativePath.put("lifecycleAlerts", "In-app notifications + EmailGateway (sandbox/SES); Zapier optional");
+        nativePath.put("lifecycleAlerts", "In-app notifications + EmailGateway (sandbox/SES); Zapier removed");
         nativePath.put("bookingWhatsApp", "SendGate → WhatsAppGateway (sandbox/Interakt)");
         nativePath.put("metaConfigured", props.getMeta().configured());
         nativePath.put("metaLeadgenIngestEnabled", props.getMeta().isLeadgenIngestEnabled());
         nativePath.put("metaIntake", props.getMeta().isLeadgenIngestEnabled()
-                ? "Native /api/webhook/meta creates leads (ensure FB Zap is paused or dual-path tested)"
-                : "Native Meta webhook acks only; Facebook Lead Ads Zap owns intake");
+                ? "Native /api/webhook/meta creates leads (Zapier Z1 permanently removed)"
+                : "Native Meta webhook acks only until META_LEADGEN_INGEST_ENABLED=true");
         nativePath.put("migrateShadowEnabled", props.getAutomation().isMigrateShadowEnabled());
         nativePath.put("automationDryRun", guards.dryRun());
         nativePath.put("legacyEffectsEnabled", props.getAutomation().isLegacyEffectsEnabled());
@@ -133,11 +131,9 @@ public class ZapierStatusController {
         out.put("zapier", zapier);
 
         out.put("docs", List.of(
+                "docs/automation/ZAPIER_RETIRED.md",
                 "docs/automation/MIGRATION_STATUS.md",
-                "docs/deployment/FACEBOOK_ZAPIER.md",
-                "docs/deployment/EVENTS_ZAPIER.md",
-                "docs/deployment/EMAIL_ZAPIER.md",
-                "docs/deployment/WHATSAPP_ZAPIER.md"
+                "docs/deployment/FACEBOOK_ZAPIER.md"
         ));
         return out;
     }

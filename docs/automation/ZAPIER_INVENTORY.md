@@ -1,9 +1,8 @@
 # Zapier inventory (Phase One)
 
-> **Date:** 2026-11-15  
-> **Rule:** Never delete or disable these Zaps automatically. Cutover only after parity + explicit approval.  
-> **Sources:** CRM code (`automation/zapier`, communications campaigns), `docs/deployment/*_ZAPIER.md`, Automations desk, operator Zapier editor session.  
-> **Gap:** Full Zapier export / History API not available from the repo. Fields marked *Live UI* must be re-confirmed in Zapier before production cutover.
+> **Date:** 2026-11-15 (retired 2026-11-21)  
+> **Status:** **PERMANENTLY RETIRED** — see `ZAPIER_RETIRED.md`. Do not recreate these Zaps.  
+> **Sources (historical):** CRM code (`automation/zapier`), `docs/deployment/*_ZAPIER.md`, Automations desk.
 
 ## Summary
 

@@ -1,7 +1,7 @@
 # Migration status
 
-> **Updated:** 2026-11-16  
-> **Overall:** Native CRM automations own the journey (M1–M11). Zapier campaign delivery retired. Lifecycle Catch Hook posts remain paused. Facebook Meta native ingest waits on `META_*` credentials.
+> **Updated:** 2026-11-21  
+> **Overall:** Native CRM automations own the journey (M1–M11). Zapier permanently retired (`ZAPIER_RETIRED.md`). Meta Live + `META_LEADGEN_INGEST_ENABLED=true`.
 
 ## Phase checklist
 
@@ -11,17 +11,17 @@
 | 4 Native templates M1–M11 | **Live** | Engine effects on; legacy MIGRATE paths off; bootstrap refreshes defs |
 | 5 Integration adapters | Partial | Slack native still absent (staff email via EmailGateway) |
 | 6 Automation admin desk | **Updated** | Engine live / native delivery / retired Zap pipes |
-| 9 Production cutover | **Partial** | Railway cutover done; Meta FB Zap pause needs META_* first |
+| 9 Production cutover | **Done** | Railway `ZAPIER_*` deleted; Meta app Live + native leadgen ingest on |
 
 ## Cutover flags (production)
 
 | Flag | Value |
 |---|---|
-| `ZAPIER_EVENTS_ENABLED` | `false` |
+| `ZAPIER_*` | **Deleted** from Railway (do not restore) |
 | `AUTOMATION_MIGRATE_SHADOW_ENABLED` | `true` |
 | `AUTOMATION_DRY_RUN_ENABLED` | `false` |
 | `AUTOMATION_LEGACY_EFFECTS_ENABLED` | `false` |
-| `META_LEADGEN_INGEST_ENABLED` | `false` until Meta Page + tokens configured |
+| `META_LEADGEN_INGEST_ENABLED` | `true` |
 
 ## Native template library
 
@@ -45,14 +45,14 @@ Staff `NOTIFY_USER` is in-app **and** EmailGateway. Bulk email/WA campaigns forc
 
 | Zap | Status |
 |---|---|
-| Z1 Facebook → CRM | Leave On until Meta tokens + `META_LEADGEN_INGEST_ENABLED=true` |
-| Z2 Lifecycle alerts | Off / posts paused by flag |
-| Z3 Bulk email | Retired in CRM (SendGate only) |
-| Z4 Bulk WhatsApp | Retired in CRM (SendGate only) |
+| Z1 Facebook → CRM | **Permanently removed** — native `/api/webhook/meta` |
+| Z2 Lifecycle alerts | **Permanently removed** — native notify / EmailGateway |
+| Z3 Bulk email | **Permanently removed** — INLINE SendGate only |
+| Z4 Bulk WhatsApp | **Permanently removed** — INLINE SendGate only |
 
 ## Rollback
 
-See `ROLLBACK_PLAN.md` — flip `AUTOMATION_LEGACY_EFFECTS_ENABLED=true` and/or `ZAPIER_EVENTS_ENABLED=true`.
+See `ROLLBACK_PLAN.md` — native flags only. Do **not** re-create Zapier Catch Hooks.
 
 ## Change log
 

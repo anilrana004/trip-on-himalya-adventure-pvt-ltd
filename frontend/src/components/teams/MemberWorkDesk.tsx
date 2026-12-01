@@ -35,10 +35,21 @@ type FollowCounts = {
  * Manager/admin drill-down into one sales person's live book —
  * follow-ups, open leads, hygiene — no second data store.
  */
+function nextDayIso(day: string) {
+  const [y, m, d] = day.split("-").map(Number);
+  const dt = new Date(y, m - 1, d + 1);
+  const yy = dt.getFullYear();
+  const mm = String(dt.getMonth() + 1).padStart(2, "0");
+  const dd = String(dt.getDate()).padStart(2, "0");
+  return `${yy}-${mm}-${dd}`;
+}
+
 export function MemberWorkDesk({
   member,
   hygiene,
   monthPerf,
+  performanceDay = null,
+  performanceLabel,
   onBack,
 }: {
   member: TeamUser;
@@ -50,6 +61,9 @@ export function MemberWorkDesk({
     bookingsClosed?: number;
     revenue?: number;
   } | null;
+  /** When set, desk lead list + booking KPIs are for this calendar day. */
+  performanceDay?: string | null;
+  performanceLabel?: string;
   onBack: () => void;
 }) {
   const [counts, setCounts] = useState<FollowCounts | null>(null);
@@ -58,14 +72,24 @@ export function MemberWorkDesk({
   const [leadTotal, setLeadTotal] = useState(0);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
+  const periodHint = performanceLabel || (performanceDay ? performanceDay : "this month");
 
   const load = useCallback(async () => {
     setLoading(true);
     setError(null);
     try {
+      const leadParams = performanceDay
+        ? {
+            ownerId: member.id,
+            page: 0,
+            size: 25,
+            from: `${performanceDay}T00:00:00Z`,
+            to: `${nextDayIso(performanceDay)}T00:00:00Z`,
+          }
+        : { ownerId: member.id, page: 0, size: 25 };
       const [fu, leadPage] = await Promise.all([
         api.getTodayFollowUps(member.id),
-        api.getLeads({ ownerId: member.id, page: 0, size: 25 }),
+        api.getLeads(leadParams),
       ]);
       setCounts({
         overdueCount: fu.overdueCount ?? 0,
@@ -82,7 +106,7 @@ export function MemberWorkDesk({
     } finally {
       setLoading(false);
     }
-  }, [member.id]);
+  }, [member.id, performanceDay]);
 
   useEffect(() => {
     void load();
@@ -117,10 +141,14 @@ export function MemberWorkDesk({
             Their follow-ups
           </Link>
           <Link
-            href={`/leads?period=all&ownerId=${member.id}`}
+            href={
+              performanceDay
+                ? `/leads?day=${performanceDay}&age=new&ownerId=${member.id}`
+                : `/leads?period=all&ownerId=${member.id}`
+            }
             className="rounded-md bg-slate-900 px-3 py-1.5 text-xs font-semibold text-white hover:bg-slate-800"
           >
-            Their leads
+            {performanceDay ? "Day's new leads" : "Their leads"}
           </Link>
           <button
             type="button"
@@ -141,9 +169,19 @@ export function MemberWorkDesk({
         />
         <Stat label="Due today" value={String(counts?.dueTodayCount ?? 0)} tone="text-amber-800" />
         <Stat label="SLA open" value={String(hygiene?.slaBreachedOpen ?? 0)} tone="text-rose-700" />
-        <Stat label="Bookings (mo)" value={String(monthPerf?.bookingsClosed ?? 0)} />
-        <Stat label="Revenue (mo)" value={inr(monthPerf?.revenue)} />
+        <Stat
+          label={performanceDay ? "Bookings (day)" : "Bookings (mo)"}
+          value={String(monthPerf?.bookingsClosed ?? 0)}
+        />
+        <Stat
+          label={performanceDay ? "Revenue (day)" : "Revenue (mo)"}
+          value={inr(monthPerf?.revenue)}
+        />
       </div>
+      <p className="text-[11px] text-slate-500">
+        Performance window: <span className="font-semibold text-slate-700">{periodHint}</span>
+        {performanceDay ? " · lead list shows new leads created that day" : ""}
+      </p>
 
       {hygiene && (
         <div className="grid gap-2 sm:grid-cols-4">
@@ -203,15 +241,21 @@ export function MemberWorkDesk({
         <section className="overflow-hidden rounded-xl border border-slate-200 bg-white shadow-sm">
           <header className="flex items-center justify-between border-b border-slate-200 bg-slate-50 px-4 py-2.5">
             <div>
-              <h3 className="text-sm font-semibold text-slate-900">Their leads</h3>
-              <p className="text-[11px] text-slate-500">{leadTotal} in book · showing latest {leads.length}</p>
+              <h3 className="text-sm font-semibold text-slate-900">
+                {performanceDay ? "New leads that day" : "Their leads"}
+              </h3>
+              <p className="text-[11px] text-slate-500">
+                {leadTotal} {performanceDay ? "created" : "in book"} · showing {leads.length}
+              </p>
             </div>
           </header>
           {loading ? (
             <p className="p-4 text-sm text-slate-400">Loading…</p>
           ) : leads.length === 0 ? (
             <p className="p-6 text-center text-sm text-slate-400">
-              No leads assigned. Convert a quoted enquiry or reassign from Leads.
+              {performanceDay
+                ? "No leads created for this person on that day."
+                : "No leads assigned. Convert a quoted enquiry or reassign from Leads."}
             </p>
           ) : (
             <div className="overflow-x-auto">

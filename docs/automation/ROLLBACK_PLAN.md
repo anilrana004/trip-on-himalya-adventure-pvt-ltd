@@ -1,6 +1,6 @@
 # Rollback plan (Zapier + MIGRATE cutover)
 
-> **Rule:** Native flags roll back first; Zapier second. Do not delete Catch Hook URLs.
+> **Rule:** Native flags only. Zapier permanently retired 2026-11-21 — do **not** restore Catch Hooks or Zaps.
 
 ## Current cutover defaults (2026-11-15 approved)
 

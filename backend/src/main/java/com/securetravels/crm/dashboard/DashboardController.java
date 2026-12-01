@@ -40,8 +40,9 @@ public class DashboardController {
     @PreAuthorize("isAuthenticated()")
     public PerformanceResponse performance(
             @RequestParam(required = false) String month,
+            @RequestParam(required = false) String day,
             @CurrentUser UserPrincipal caller) {
-        return service.performance(month, caller);
+        return service.performance(month, day, caller);
     }
 
     /**

@@ -67,12 +67,12 @@ const AUTOMATIONS = [
   {
     key: "bulk-email",
     title: "Bulk email",
-    body: "Managers select leads and queue a Zapier (or inline) email campaign. Consent and suppressions are checked before each send.",
+    body: "Managers select leads and queue an inline email campaign. Consent and suppressions are checked before each send.",
   },
   {
     key: "bulk-whatsapp",
     title: "Bulk WhatsApp",
-    body: "Managers select leads and queue a Zapier (or inline) WhatsApp campaign. Consent and WA suppressions are checked before each send.",
+    body: "Managers select leads and queue an inline WhatsApp campaign. Consent and WA suppressions are checked before each send.",
   },
 ];
 
@@ -89,6 +89,35 @@ function monthRange() {
       + to.toLocaleDateString("en-IN", { month: "short", day: "numeric", year: "numeric" }),
   };
 }
+
+function todayIso() {
+  const n = new Date();
+  const y = n.getFullYear();
+  const m = String(n.getMonth() + 1).padStart(2, "0");
+  const d = String(n.getDate()).padStart(2, "0");
+  return `${y}-${m}-${d}`;
+}
+
+/** Local calendar next day as YYYY-MM-DD (for exclusive `to` bounds). */
+function nextDayIso(day: string) {
+  const [y, m, d] = day.split("-").map(Number);
+  const dt = new Date(y, m - 1, d + 1);
+  const yy = dt.getFullYear();
+  const mm = String(dt.getMonth() + 1).padStart(2, "0");
+  const dd = String(dt.getDate()).padStart(2, "0");
+  return `${yy}-${mm}-${dd}`;
+}
+
+function shiftDayIso(day: string, delta: number) {
+  const [y, m, d] = day.split("-").map(Number);
+  const dt = new Date(y, m - 1, d + delta);
+  const yy = dt.getFullYear();
+  const mm = String(dt.getMonth() + 1).padStart(2, "0");
+  const dd = String(dt.getDate()).padStart(2, "0");
+  return `${yy}-${mm}-${dd}`;
+}
+
+type LeadAgeFilter = "all" | "new" | "old";
 
 function Donut({ slices }: { slices: { key: string; label: string; value: number; color: string }[] }) {
   const total = slices.reduce((s, x) => s + x.value, 0) || 1;
@@ -205,6 +234,10 @@ export function LeadsManagement() {
   const [statusFilter, setStatusFilter] = useState("");
   const [ownerFilter, setOwnerFilter] = useState("");
   const [periodAll, setPeriodAll] = useState(false);
+  /** Day-by-day created_at filter (YYYY-MM-DD). Empty = month / all. */
+  const [dayFilter, setDayFilter] = useState("");
+  /** New = created on day (or today); Old = created before that day. */
+  const [ageFilter, setAgeFilter] = useState<LeadAgeFilter>("all");
   const tripsById = useMemo(
     () => new Map((trips as (Trip & { id?: string })[]).filter((t) => t.id).map((t) => [t.id as string, t])),
     [trips],
@@ -221,6 +254,21 @@ export function LeadsManagement() {
     const period = searchParams.get("period");
     if (period === "all") setPeriodAll(true);
     else if (period === "month") setPeriodAll(false);
+    const day = searchParams.get("day");
+    if (day && /^\d{4}-\d{2}-\d{2}$/.test(day)) {
+      setDayFilter(day);
+      setPeriodAll(false);
+      setShowFilters(true);
+      setPage(0);
+    }
+    const age = searchParams.get("age");
+    if (age === "new" || age === "old" || age === "all") {
+      setAgeFilter(age);
+      if (age !== "all") {
+        setShowFilters(true);
+        setPage(0);
+      }
+    }
     const ownerId = searchParams.get("ownerId");
     if (canReassign) {
       setOwnerFilter(ownerId || "");
@@ -252,6 +300,28 @@ export function LeadsManagement() {
     try {
       const tab = SOURCE_TABS.find((t) => t.key === sourceTab);
       const q = tableSearch.trim() || search.trim() || undefined;
+      const anchorDay = dayFilter || (ageFilter !== "all" ? todayIso() : "");
+      let dateBounds: { from?: string; to?: string } = {};
+      if (ageFilter === "new") {
+        const day = anchorDay || todayIso();
+        dateBounds = {
+          from: `${day}T00:00:00Z`,
+          to: `${nextDayIso(day)}T00:00:00Z`,
+        };
+      } else if (ageFilter === "old") {
+        const day = anchorDay || todayIso();
+        dateBounds = { to: `${day}T00:00:00Z` };
+      } else if (dayFilter) {
+        dateBounds = {
+          from: `${dayFilter}T00:00:00Z`,
+          to: `${nextDayIso(dayFilter)}T00:00:00Z`,
+        };
+      } else if (!periodAll) {
+        dateBounds = {
+          from: `${range.from}T00:00:00Z`,
+          to: `${range.to}T23:59:59Z`,
+        };
+      }
       const params: LeadListParams = {
         page,
         size: 20,
@@ -260,12 +330,7 @@ export function LeadsManagement() {
         heat: heatFilter || undefined,
         status: statusFilter || undefined,
         ownerId: canReassign && ownerFilter ? ownerFilter : undefined,
-        ...(periodAll
-          ? {}
-          : {
-              from: `${range.from}T00:00:00Z`,
-              to: `${range.to}T23:59:59Z`,
-            }),
+        ...dateBounds,
       };
       const res = await api.getLeads(params);
       setLeads(res.content);
@@ -276,7 +341,21 @@ export function LeadsManagement() {
     } finally {
       setLoading(false);
     }
-  }, [page, search, tableSearch, sourceTab, heatFilter, statusFilter, ownerFilter, canReassign, range.from, range.to, periodAll]);
+  }, [
+    page,
+    search,
+    tableSearch,
+    sourceTab,
+    heatFilter,
+    statusFilter,
+    ownerFilter,
+    canReassign,
+    range.from,
+    range.to,
+    periodAll,
+    dayFilter,
+    ageFilter,
+  ]);
 
   useEffect(() => {
     const t = setTimeout(() => void load(), 200);
@@ -503,17 +582,22 @@ export function LeadsManagement() {
             </div>
           </div>
 
-          {(statusFilter || periodAll) && (
+          {(statusFilter || periodAll || dayFilter || ageFilter !== "all") && (
             <div className="flex flex-wrap items-center gap-2 rounded-xl border border-sky-100 bg-sky-50 px-3 py-2 text-xs text-sky-900">
               <span className="font-semibold">Active list filter:</span>
               {statusFilter && <span>Status = {STAGE_LABEL[statusFilter] || statusFilter}</span>}
-              {periodAll && <span>Period = all dates</span>}
+              {ageFilter === "new" && <span>Age = new leads (created that day)</span>}
+              {ageFilter === "old" && <span>Age = older leads (before that day)</span>}
+              {dayFilter && <span>Day = {dayFilter}</span>}
+              {periodAll && !dayFilter && ageFilter === "all" && <span>Period = all dates</span>}
               <button
                 type="button"
                 className="ml-auto font-semibold underline"
                 onClick={() => {
                   setStatusFilter("");
                   setPeriodAll(false);
+                  setDayFilter("");
+                  setAgeFilter("all");
                   setPage(0);
                 }}
               >
@@ -615,35 +699,137 @@ export function LeadsManagement() {
             </div>
 
             {showFilters && (
-              <div className="flex flex-wrap gap-2 border-b border-slate-100 bg-slate-50 px-4 py-3">
-                <select
-                  value={statusFilter}
-                  onChange={(e) => {
-                    setStatusFilter(e.target.value);
-                    setPage(0);
-                  }}
-                  className="rounded-lg border border-slate-200 bg-white px-3 py-1.5 text-xs"
-                >
-                  <option value="">All stages</option>
-                  {Object.entries(STAGE_LABEL).map(([k, v]) => (
-                    <option key={k} value={k}>
-                      {v}
-                    </option>
+              <div className="flex flex-col gap-3 border-b border-slate-100 bg-slate-50 px-4 py-3">
+                <div className="flex flex-wrap items-center gap-2">
+                  <span className="text-[11px] font-semibold uppercase tracking-wide text-slate-400">Age</span>
+                  {(
+                    [
+                      { key: "all", label: "All leads" },
+                      { key: "new", label: "New leads" },
+                      { key: "old", label: "Older leads" },
+                    ] as const
+                  ).map((opt) => (
+                    <button
+                      key={opt.key}
+                      type="button"
+                      onClick={() => {
+                        setAgeFilter(opt.key);
+                        if (opt.key !== "all" && !dayFilter) setDayFilter(todayIso());
+                        setPeriodAll(false);
+                        setPage(0);
+                      }}
+                      className={`rounded-lg px-3 py-1.5 text-xs font-semibold ${
+                        ageFilter === opt.key
+                          ? "bg-sky-600 text-white"
+                          : "border border-slate-200 bg-white text-slate-600 hover:bg-slate-100"
+                      }`}
+                    >
+                      {opt.label}
+                    </button>
                   ))}
-                </select>
-                <select
-                  value={heatFilter}
-                  onChange={(e) => {
-                    setHeatFilter(e.target.value);
-                    setPage(0);
-                  }}
-                  className="rounded-lg border border-slate-200 bg-white px-3 py-1.5 text-xs"
-                >
-                  <option value="">All scores / heat</option>
-                  <option value="HOT">Hot</option>
-                  <option value="WARM">Warm</option>
-                  <option value="COLD">Cold</option>
-                </select>
+                </div>
+                <div className="flex flex-wrap items-center gap-2">
+                  <span className="text-[11px] font-semibold uppercase tracking-wide text-slate-400">Day</span>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      const base = dayFilter || todayIso();
+                      setDayFilter(shiftDayIso(base, -1));
+                      setPeriodAll(false);
+                      setPage(0);
+                    }}
+                    className="rounded-lg border border-slate-200 bg-white px-2 py-1.5 text-xs font-semibold text-slate-600"
+                    title="Previous day"
+                  >
+                    ←
+                  </button>
+                  <input
+                    type="date"
+                    value={dayFilter || todayIso()}
+                    onChange={(e) => {
+                      setDayFilter(e.target.value);
+                      setPeriodAll(false);
+                      setPage(0);
+                    }}
+                    className="rounded-lg border border-slate-200 bg-white px-3 py-1.5 text-xs"
+                  />
+                  <button
+                    type="button"
+                    onClick={() => {
+                      const base = dayFilter || todayIso();
+                      setDayFilter(shiftDayIso(base, 1));
+                      setPeriodAll(false);
+                      setPage(0);
+                    }}
+                    className="rounded-lg border border-slate-200 bg-white px-2 py-1.5 text-xs font-semibold text-slate-600"
+                    title="Next day"
+                  >
+                    →
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setDayFilter(todayIso());
+                      setPeriodAll(false);
+                      setPage(0);
+                    }}
+                    className="rounded-lg border border-slate-200 bg-white px-3 py-1.5 text-xs font-semibold text-slate-600"
+                  >
+                    Today
+                  </button>
+                  {dayFilter && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setDayFilter("");
+                        if (ageFilter === "all") setPage(0);
+                        else setPage(0);
+                      }}
+                      className="rounded-lg px-2 py-1.5 text-xs font-semibold text-slate-500 underline"
+                    >
+                      Clear day
+                    </button>
+                  )}
+                  <span className="text-[11px] text-slate-500">
+                    {ageFilter === "new"
+                      ? "Shows leads created on this day."
+                      : ageFilter === "old"
+                        ? "Shows leads created before this day."
+                        : dayFilter
+                          ? "Shows leads created on this day."
+                          : "Default: this calendar month."}
+                  </span>
+                </div>
+                <div className="flex flex-wrap gap-2">
+                  <select
+                    value={statusFilter}
+                    onChange={(e) => {
+                      setStatusFilter(e.target.value);
+                      setPage(0);
+                    }}
+                    className="rounded-lg border border-slate-200 bg-white px-3 py-1.5 text-xs"
+                  >
+                    <option value="">All stages</option>
+                    {Object.entries(STAGE_LABEL).map(([k, v]) => (
+                      <option key={k} value={k}>
+                        {v}
+                      </option>
+                    ))}
+                  </select>
+                  <select
+                    value={heatFilter}
+                    onChange={(e) => {
+                      setHeatFilter(e.target.value);
+                      setPage(0);
+                    }}
+                    className="rounded-lg border border-slate-200 bg-white px-3 py-1.5 text-xs"
+                  >
+                    <option value="">All scores / heat</option>
+                    <option value="HOT">Hot</option>
+                    <option value="WARM">Warm</option>
+                    <option value="COLD">Cold</option>
+                  </select>
+                </div>
               </div>
             )}
 

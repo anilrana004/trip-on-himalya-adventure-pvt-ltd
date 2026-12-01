@@ -279,39 +279,47 @@ export function AutomationsDesk() {
       {zapier && (
         <section className="rounded-xl border border-slate-200 bg-white p-4">
           <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
-            <h2 className="text-sm font-semibold text-slate-900">External pipes (retired)</h2>
-            <span className="text-xs text-slate-500">
-              Native owns delivery
-              {zapier.zapier && !zapier.zapier.eventsEnabled ? " · Zap lifecycle posts off" : ""}
-            </span>
+            <h2 className="text-sm font-semibold text-slate-900">External pipes (removed)</h2>
+            <span className="text-xs text-slate-500">Zapier retired · native owns delivery</span>
           </div>
           <ul className="grid gap-2 sm:grid-cols-2">
             {zapier.hooks.map((hook) => {
-              const active = hook.active ?? hook.configured;
+              const isZapPipe = hook.env?.startsWith("ZAPIER_");
+              const active = !isZapPipe && (hook.active ?? hook.configured);
               return (
                 <li
                   key={hook.id}
                   className={`rounded-lg border px-3 py-2 ${
-                    active
-                      ? "border-emerald-200 bg-emerald-50/50"
-                      : hook.configured
-                        ? "border-slate-200 bg-slate-50"
-                        : "border-amber-200 bg-amber-50/40"
+                    isZapPipe
+                      ? "border-slate-200 bg-slate-50"
+                      : active
+                        ? "border-emerald-200 bg-emerald-50/50"
+                        : hook.configured
+                          ? "border-slate-200 bg-slate-50"
+                          : "border-amber-200 bg-amber-50/40"
                   }`}
                 >
                   <div className="flex items-center justify-between gap-2">
                     <div className="text-sm font-medium text-slate-800">{hook.label}</div>
                     <span
                       className={`text-[11px] font-semibold ${
-                        active ? "text-emerald-700" : hook.configured ? "text-slate-600" : "text-amber-700"
+                        isZapPipe
+                          ? "text-slate-500"
+                          : active
+                            ? "text-emerald-700"
+                            : hook.configured
+                              ? "text-slate-600"
+                              : "text-amber-700"
                       }`}
                     >
-                      {active ? "Ready" : hook.configured ? "Paused" : "Set env"}
+                      {isZapPipe ? "Removed" : active ? "Ready" : hook.configured ? "Paused" : "Set env"}
                     </span>
                   </div>
                   <div className="mt-1 text-[11px] text-slate-500">{hook.zap}</div>
                   {hook.note && <div className="mt-1 text-[11px] text-slate-500">{hook.note}</div>}
-                  <code className="mt-1 block truncate text-[10px] text-slate-400">{hook.env}</code>
+                  {!isZapPipe && (
+                    <code className="mt-1 block truncate text-[10px] text-slate-400">{hook.env}</code>
+                  )}
                 </li>
               );
             })}

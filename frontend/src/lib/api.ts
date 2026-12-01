@@ -1610,8 +1610,13 @@ export const api = {
   getDashboardSummary: (period?: "today" | "month") =>
     request<DashboardSummary>(`/api/dashboard/summary${qs({ period })}`),
 
-  getDashboardPerformance: (month?: string) =>
-    request<DashboardPerformance>(`/api/dashboard/performance${qs({ month })}`),
+  getDashboardPerformance: (monthOrParams?: string | { month?: string; day?: string }) => {
+    const params =
+      typeof monthOrParams === "string" || monthOrParams == null
+        ? { month: monthOrParams }
+        : monthOrParams;
+    return request<DashboardPerformance>(`/api/dashboard/performance${qs(params)}`);
+  },
 
   getLeadHygiene: (ownerId?: string) =>
     request<LeadHygiene>(`/api/dashboard/lead-hygiene${qs({ ownerId })}`),

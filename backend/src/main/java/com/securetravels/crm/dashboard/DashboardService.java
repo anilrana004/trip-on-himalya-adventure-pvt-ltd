@@ -190,9 +190,30 @@ public class DashboardService {
 
     @Transactional(readOnly = true)
     public PerformanceResponse performance(String month, UserPrincipal caller) {
-        LocalDate start = monthStart(month);
+        return performance(month, null, caller);
+    }
+
+    /**
+     * Per-rep performance for a calendar month ({@code YYYY-MM}) or a single day
+     * ({@code YYYY-MM-DD} via {@code day}). Day wins when both are set.
+     */
+    @Transactional(readOnly = true)
+    public PerformanceResponse performance(String month, String day, UserPrincipal caller) {
+        LocalDate start;
+        LocalDate endExclusive;
+        if (day != null && !day.isBlank()) {
+            try {
+                start = LocalDate.parse(day.trim());
+            } catch (DateTimeParseException e) {
+                throw new BadRequestException("day must be YYYY-MM-DD, got: " + day);
+            }
+            endExclusive = start.plusDays(1);
+        } else {
+            start = monthStart(month);
+            endExclusive = start.plusMonths(1);
+        }
         java.sql.Timestamp from = java.sql.Timestamp.from(start.atStartOfDay(zone()).toInstant());
-        java.sql.Timestamp to = java.sql.Timestamp.from(start.plusMonths(1).atStartOfDay(zone()).toInstant());
+        java.sql.Timestamp to = java.sql.Timestamp.from(endExclusive.atStartOfDay(zone()).toInstant());
         UUID scope = caller.role() == Role.SALES ? caller.id() : null;
 
         String base = """
