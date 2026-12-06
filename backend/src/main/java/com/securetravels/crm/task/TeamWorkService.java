@@ -150,7 +150,32 @@ public class TeamWorkService {
                    AND l.status NOT IN ('LOST','BOOKING_CONFIRMED')
                 """, Long.class);
         return new TeamBoardResponse(activityDay.toString(), Instant.now(), reps,
-                unassigned == null ? 0 : unassigned);
+                unassigned == null ? 0 : unassigned, otherOwners(p));
+    }
+
+    /**
+     * Open leads nobody on the active sales roster owns (unassigned, deactivated
+     * or non-sales owner). The call queue still lists them, so the board must too.
+     */
+    private TeamBoardResponse.Rep otherOwners(MapSqlParameterSource p) {
+        Map<String, Object> m = jdbc.queryForMap("""
+                SELECT count(*) AS open_leads,
+                  count(*) FILTER (WHERE l.follow_up_at < CAST(:todayStart AS timestamptz)) AS fu_overdue,
+                  count(*) FILTER (WHERE l.follow_up_at >= CAST(:todayStart AS timestamptz)
+                                     AND l.follow_up_at <  CAST(:tomorrow AS timestamptz)) AS fu_today,
+                  count(*) FILTER (WHERE l.follow_up_at >= CAST(:tomorrow AS timestamptz)
+                                     AND l.follow_up_at <  CAST(:weekEnd AS timestamptz)) AS fu_upcoming,
+                  count(*) FILTER (WHERE l.follow_up_at IS NULL
+                                     AND l.status IN ('NEW','INTERESTED','QUOTATION_SENT')) AS unscheduled,
+                  min(l.follow_up_at) FILTER (WHERE l.follow_up_at < CAST(:todayStart AS timestamptz)) AS oldest_overdue
+                FROM leads l LEFT JOIN users u ON u.id = l.owner_id
+                WHERE l.deleted_at IS NULL AND l.status NOT IN ('LOST','BOOKING_CONFIRMED')
+                  AND (l.owner_id IS NULL OR u.id IS NULL OR u.is_active = FALSE OR u.role <> 'SALES')
+                """, p);
+        return new TeamBoardResponse.Rep(null, "Unassigned & other owners",
+                l(m.get("open_leads")), l(m.get("fu_overdue")), l(m.get("fu_today")), l(m.get("fu_upcoming")),
+                l(m.get("unscheduled")), inst(m.get("oldest_overdue")),
+                0, 0, 0, 0, 0, 0, 0, 0, null);
     }
 
     /**

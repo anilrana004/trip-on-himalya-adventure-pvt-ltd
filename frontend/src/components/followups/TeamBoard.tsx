@@ -91,6 +91,11 @@ export function TeamBoard({
 
   const totals = useMemo(() => {
     const t = { overdue: 0, today: 0, done: 0, calls: 0, tasks: 0, tasksOverdue: 0 };
+    const other = board?.otherOwners;
+    if (other) {
+      t.overdue += other.followUpsOverdue;
+      t.today += other.followUpsToday;
+    }
     for (const r of reps) {
       t.overdue += r.followUpsOverdue;
       t.today += r.followUpsToday;
@@ -100,7 +105,7 @@ export function TeamBoard({
       t.tasksOverdue += r.tasksOverdue;
     }
     return t;
-  }, [reps]);
+  }, [reps, board]);
 
   const activityOf = (r: TeamBoardRep) => r.followUpsDone + r.followUpsMoved + r.callsLogged + r.tasksDone;
 
@@ -313,6 +318,48 @@ export function TeamBoard({
                     </tr>
                   );
                 })}
+                {board?.otherOwners && board.otherOwners.openLeads > 0 && (
+                  <tr className="bg-slate-50/60">
+                    <td className="px-4 py-3">
+                      <div className="font-semibold text-slate-700">Unassigned &amp; other owners</div>
+                      <div className="text-[11px] text-slate-500">
+                        {board.otherOwners.openLeads} open leads · no active sales owner
+                      </div>
+                    </td>
+                    <td className="border-l border-slate-100 px-3 py-3 text-center">
+                      <Num value={board.otherOwners.followUpsOverdue} tone="rose" onClick={() => onOpenQueue("", "OVERDUE")} title="Open overdue queue" />
+                      {board.otherOwners.followUpsOverdue > 0 && board.otherOwners.oldestOverdueAt && (
+                        <div className="text-[10px] text-rose-600">
+                          oldest {daysAgo(board.otherOwners.oldestOverdueAt)}d
+                        </div>
+                      )}
+                    </td>
+                    <td className="px-3 py-3 text-center">
+                      <Num value={board.otherOwners.followUpsToday} tone="amber" onClick={() => onOpenQueue("", "TODAY")} />
+                    </td>
+                    <td className="px-3 py-3 text-center">
+                      <Num value={board.otherOwners.followUpsUpcoming} onClick={() => onOpenQueue("", "UPCOMING")} />
+                    </td>
+                    <td className="px-3 py-3 text-center">
+                      <Num value={board.otherOwners.unscheduledLeads} tone="slate" />
+                    </td>
+                    <td colSpan={5} className="border-l border-slate-100 px-3 py-3 text-center text-xs text-slate-400">
+                      Reassign these leads in Leads so a rep owns the follow-up
+                    </td>
+                    <td className="px-4 py-3" />
+                    <td className="px-4 py-3">
+                      <div className="flex justify-end">
+                        <button
+                          type="button"
+                          onClick={() => onOpenQueue("")}
+                          className="rounded-md border border-slate-200 px-2.5 py-1.5 text-xs font-semibold text-slate-700 hover:bg-white"
+                        >
+                          Queue
+                        </button>
+                      </div>
+                    </td>
+                  </tr>
+                )}
               </tbody>
             </table>
           </div>

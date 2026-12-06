@@ -830,6 +830,8 @@ export type TeamBoard = {
   generatedAt: string;
   reps: TeamBoardRep[];
   unassignedLeads: number;
+  /** Queue on leads with no active sales owner, so the board adds up to the call queue. */
+  otherOwners?: TeamBoardRep | null;
 };
 
 export type WorkLedgerKind = "CALL" | "FOLLOWUP_DONE" | "FOLLOWUP_SET" | "TASK_DONE" | "TASK_ASSIGNED";

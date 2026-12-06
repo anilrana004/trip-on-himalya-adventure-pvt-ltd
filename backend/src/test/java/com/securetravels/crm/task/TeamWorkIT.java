@@ -87,6 +87,14 @@ class TeamWorkIT extends BaseIT {
         assertThat(meeraRow.get("followUpsOverdue").asInt()).isEqualTo(1);
         assertThat(meeraRow.get("followUpsDone").asInt()).isZero();
 
+        // A lead owned by someone outside the active sales roster still shows up, so the
+        // board adds up to the call queue.
+        overdueLead(managerId, "9810000009");
+        JsonNode board2 = json(mockMvc.perform(get("/api/work/board")
+                        .header("Authorization", authHeader(manager)))
+                .andExpect(status().isOk()).andReturn());
+        assertThat(board2.get("otherOwners").get("followUpsOverdue").asInt()).isEqualTo(1);
+
         JsonNode ledger = json(mockMvc.perform(get("/api/work/ledger")
                         .header("Authorization", authHeader(manager)))
                 .andExpect(status().isOk()).andReturn());

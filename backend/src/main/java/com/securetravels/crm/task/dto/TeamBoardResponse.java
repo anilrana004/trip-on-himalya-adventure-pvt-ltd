@@ -13,7 +13,9 @@ public record TeamBoardResponse(
         String day,
         Instant generatedAt,
         List<Rep> reps,
-        long unassignedLeads
+        long unassignedLeads,
+        /** Queue left on leads whose owner is unassigned, inactive or not in sales — so the board adds up to the queue. */
+        Rep otherOwners
 ) {
     public record Rep(
             UUID userId,
