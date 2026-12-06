@@ -108,11 +108,16 @@ public class EmailDispatchService implements OutboundChannelDispatcher {
     @Transactional(propagation = Propagation.REQUIRES_NEW)
     public UUID dispatch(SendRequest request) {
         return enqueue(request.subjectType(), request.subjectId(), request.templateCode(),
-                request.email(), request.bodyValues(), request.actorId()).getId();
+                request.email(), request.subject(), request.bodyValues(), request.actorId()).getId();
     }
 
     EmailMessage enqueue(SubjectType subjectType, UUID subjectId, String templateCode,
                          String recipient, List<String> bodyValues, UUID actorId) {
+        return enqueue(subjectType, subjectId, templateCode, recipient, null, bodyValues, actorId);
+    }
+
+    EmailMessage enqueue(SubjectType subjectType, UUID subjectId, String templateCode,
+                         String recipient, String customSubject, List<String> bodyValues, UUID actorId) {
         String email = normalizeEmail(recipient);
         List<String> values = bodyValues == null ? List.of() : List.copyOf(bodyValues);
 
@@ -131,6 +136,9 @@ public class EmailDispatchService implements OutboundChannelDispatcher {
             subjectLine = render(template.getSubjectLine(), values);
             bodyText = render(template.getBody(), values);
         } else {
+            subjectLine = (customSubject == null || customSubject.isBlank())
+                    ? "Trip On Himalaya — update on your enquiry"
+                    : customSubject.trim();
             bodyText = values.isEmpty() ? null : String.join("\n", values);
         }
         if (bodyText == null || bodyText.isBlank()) {

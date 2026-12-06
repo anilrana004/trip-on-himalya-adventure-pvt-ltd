@@ -26,5 +26,21 @@ public record WebhookLeadRequest(
          * Optional Meta Lead Ads id. When set, intake uses {@code createFromMeta}
          * so Zapier and native Meta share the same external key (dual-path safe).
          */
-        @JsonAlias("meta_lead_id") String metaLeadId
-) {}
+        @JsonAlias("meta_lead_id") String metaLeadId,
+        @JsonAlias("utm_source") String utmSource,
+        @JsonAlias("utm_medium") String utmMedium,
+        @JsonAlias("utm_campaign") String utmCampaign,
+        @JsonAlias("utm_content") String utmContent,
+        @JsonAlias("utm_term") String utmTerm,
+        @JsonAlias("landing_page") String landingPage,
+        String referrer
+) {
+    public WebhookLeadRequest(String customerName, String mobileNumber, String whatsappNumber,
+                              String email, String source, String destination, String tripSlug,
+                              Integer numPersons, BigDecimal budget, String remarks,
+                              boolean consentGiven, String consentScope, String metaLeadId) {
+        this(customerName, mobileNumber, whatsappNumber, email, source, destination, tripSlug,
+                numPersons, budget, remarks, consentGiven, consentScope, metaLeadId,
+                null, null, null, null, null, null, null);
+    }
+}

@@ -129,11 +129,14 @@ public class WhatsAppController {
     public Page<WhatsAppRecipientResponse> listRecipients(
             @RequestParam(required = false) String search,
             @RequestParam(required = false) Lead.Status status,
+            @RequestParam(required = false) Lead.Heat heat,
+            @RequestParam(required = false) Lead.Source source,
+            @RequestParam(required = false) Integer quietDays,
             @RequestParam(required = false) Boolean eligibleOnly,
             @RequestParam(defaultValue = "0") int page,
             @RequestParam(defaultValue = "50") int size,
             @CurrentUser UserPrincipal caller) {
-        return recipients.list(caller, search, status, eligibleOnly, page, size);
+        return recipients.list(caller, search, status, heat, source, quietDays, eligibleOnly, page, size);
     }
 
     @Operation(summary = "Summary counts for the WhatsApp numbers desk")
@@ -165,5 +168,20 @@ public class WhatsAppController {
     @PreAuthorize("hasAnyRole('MANAGER', 'ADMIN', 'CEO')")
     public BulkWhatsAppCampaignResponse getCampaign(@PathVariable UUID id, @CurrentUser UserPrincipal caller) {
         return campaigns.get(id, caller);
+    }
+
+    @Operation(summary = "Per-recipient delivery breakdown for one WhatsApp campaign")
+    @GetMapping("/campaigns/{id}/recipients")
+    @PreAuthorize("hasAnyRole('MANAGER', 'ADMIN', 'CEO')")
+    public List<BulkWhatsAppCampaignService.WhatsAppCampaignRecipientRow> campaignRecipients(
+            @PathVariable UUID id, @CurrentUser UserPrincipal caller) {
+        return campaigns.listRecipients(id, caller);
+    }
+
+    @Operation(summary = "Cancel a queued or running WhatsApp campaign")
+    @PostMapping("/campaigns/{id}/cancel")
+    @PreAuthorize("hasAnyRole('MANAGER', 'ADMIN', 'CEO')")
+    public BulkWhatsAppCampaignResponse cancelCampaign(@PathVariable UUID id, @CurrentUser UserPrincipal caller) {
+        return campaigns.cancel(id, caller);
     }
 }

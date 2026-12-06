@@ -137,6 +137,45 @@ public class BulkEmailCampaignService {
         return BulkEmailCampaignResponse.from(campaign);
     }
 
+    @Transactional(readOnly = true)
+    public List<EmailCampaignRecipientRow> listRecipients(UUID id, UserPrincipal caller) {
+        requireManager(caller);
+        campaigns.findById(id).orElseThrow(() -> new NotFoundException("Campaign not found"));
+        return recipients.findByCampaignIdOrderByCreatedAtAsc(id).stream()
+                .map(r -> new EmailCampaignRecipientRow(
+                        r.getId(), r.getLeadId(), r.getEmail(), r.getCustomerName(),
+                        r.getStatus().name(), r.getSkipReason(), r.getErrorMessage(),
+                        r.getProviderRef(), r.getAttempts(), r.getCreatedAt(), r.getProcessedAt()))
+                .toList();
+    }
+
+    @Transactional
+    public BulkEmailCampaignResponse cancel(UUID id, UserPrincipal caller) {
+        requireManager(caller);
+        EmailCampaign campaign = campaigns.findById(id)
+                .orElseThrow(() -> new NotFoundException("Campaign not found"));
+        if (!campaign.cancel()) {
+            throw new BadRequestException("Campaign is already " + campaign.getStatus());
+        }
+        List<EmailCampaignRecipient> rows = recipients.findByCampaignIdOrderByCreatedAtAsc(id);
+        for (EmailCampaignRecipient r : rows) {
+            if (r.getStatus() == EmailCampaignRecipient.Status.QUEUED) {
+                r.markSkipped("cancelled by manager");
+                campaign.incrementSkipped();
+            }
+        }
+        audit.record("EMAIL_CAMPAIGN", campaign.getId(), AuditAction.UPDATE,
+                "status", "QUEUED/RUNNING", "CANCELLED");
+        return BulkEmailCampaignResponse.from(campaign);
+    }
+
+    public record EmailCampaignRecipientRow(
+            UUID id, UUID leadId, String email, String customerName,
+            String status, String skipReason, String errorMessage,
+            String providerRef, int attempts,
+            java.time.Instant createdAt, java.time.Instant processedAt
+    ) {}
+
     /** Process a batch of queued recipients (called by sweep). */
     @Transactional
     public int processBatch(int limit) {

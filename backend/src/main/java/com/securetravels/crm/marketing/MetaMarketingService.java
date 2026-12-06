@@ -342,8 +342,15 @@ public class MetaMarketingService {
             throw new BadRequestException("insights level must be one of: campaign, adset, ad, account");
         }
 
+        String fields = switch (resolvedLevel) {
+            case "account" -> "impressions,clicks,spend,cpc,cpm,ctr,date_start,date_stop";
+            case "adset" -> "campaign_id,campaign_name,adset_id,adset_name,impressions,clicks,spend,cpc,cpm,ctr,date_start,date_stop";
+            case "ad" -> "campaign_id,campaign_name,adset_id,adset_name,ad_id,ad_name,impressions,clicks,spend,cpc,cpm,ctr,date_start,date_stop";
+            default -> INSIGHT_FIELDS;
+        };
+
         Map<String, String> query = new LinkedHashMap<>();
-        query.put("fields", INSIGHT_FIELDS);
+        query.put("fields", fields);
         query.put("level", resolvedLevel);
         query.put("limit", "100");
         if (hasRange) {
@@ -365,6 +372,10 @@ public class MetaMarketingService {
             rows.add(new MetaInsightsResponse.MetaInsightRow(
                     textOrNull(n, "campaign_id"),
                     textOrNull(n, "campaign_name"),
+                    textOrNull(n, "adset_id"),
+                    textOrNull(n, "adset_name"),
+                    textOrNull(n, "ad_id"),
+                    textOrNull(n, "ad_name"),
                     textOrNull(n, "impressions"),
                     textOrNull(n, "clicks"),
                     textOrNull(n, "spend"),

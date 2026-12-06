@@ -12,6 +12,10 @@ public record MetaInsightsResponse(
     public record MetaInsightRow(
             String campaignId,
             String campaignName,
+            String adsetId,
+            String adsetName,
+            String adId,
+            String adName,
             String impressions,
             String clicks,
             String spend,
@@ -20,5 +24,12 @@ public record MetaInsightsResponse(
             String ctr,
             String dateStart,
             String dateStop
-    ) {}
+    ) {
+        public MetaInsightRow(String campaignId, String campaignName, String impressions,
+                              String clicks, String spend, String cpc, String cpm, String ctr,
+                              String dateStart, String dateStop) {
+            this(campaignId, campaignName, null, null, null, null,
+                    impressions, clicks, spend, cpc, cpm, ctr, dateStart, dateStop);
+        }
+    }
 }

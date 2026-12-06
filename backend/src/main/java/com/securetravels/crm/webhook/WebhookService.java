@@ -7,6 +7,7 @@ import com.securetravels.crm.common.util.PhoneUtils;
 import com.securetravels.crm.lead.Lead;
 import com.securetravels.crm.lead.LeadRepository;
 import com.securetravels.crm.lead.LeadService;
+import com.securetravels.crm.lead.dto.LeadAttribution;
 import com.securetravels.crm.lead.dto.LeadCreateRequest;
 import com.securetravels.crm.lead.dto.LeadResponse;
 import com.securetravels.crm.trip.Trip;
@@ -112,8 +113,15 @@ public class WebhookService {
         LeadCreateRequest createReq = toCreateRequest(req, channel, tripId, destination);
         User owner = roundRobin.assignForEnquiry(createReq.tripId(), createReq.destination(), null);
 
+        LeadAttribution attribution = LeadAttribution.ofUtm(
+                req.utmSource(), req.utmMedium(), req.utmCampaign(),
+                req.utmContent(), req.utmTerm(), req.landingPage(), req.referrer());
+
         if (metaLeadId != null) {
             LeadService.LeadIngestResult ingested = leadService.createFromMeta(createReq, owner.getId(), metaLeadId);
+            if (!ingested.duplicate()) {
+                leadService.attachAttribution(ingested.lead().id(), attribution);
+            }
             log(logSource, payload, ingested.lead().id(),
                     ingested.duplicate() ? WebhookLog.Status.duplicate : WebhookLog.Status.success, null);
             return new WebhookLeadResponse(true, ingested.duplicate(), ingested.lead().id(), owner.getId(),
@@ -124,7 +132,7 @@ public class WebhookService {
                                     + ". 5-minute call task scheduled.");
         }
 
-        LeadResponse created = leadService.createAutomated(createReq, owner.getId());
+        LeadResponse created = leadService.createAutomated(createReq, owner.getId(), attribution);
 
         log(logSource, payload, created.id(), WebhookLog.Status.success, null);
         return new WebhookLeadResponse(true, false, created.id(), owner.getId(), owner.getFullName(),
@@ -137,7 +145,16 @@ public class WebhookService {
      */
     @Transactional(readOnly = true)
     public List<WebhookAttemptResponse> recentAttempts() {
-        return webhookLogs.latestAttempts(PageRequest.of(0, 40)).stream()
+        return recentAttempts(null, null, 40);
+    }
+
+    @Transactional(readOnly = true)
+    public List<WebhookAttemptResponse> recentAttempts(String status, String source, int limit) {
+        int clamped = Math.min(Math.max(limit, 1), 100);
+        String st = blankToNull(status);
+        if (st != null) st = st.toLowerCase(Locale.ROOT);
+        String src = blankToNull(source);
+        return webhookLogs.searchAttempts(st, src, PageRequest.of(0, clamped)).stream()
                 .map(row -> new WebhookAttemptResponse(
                         row.getId(),
                         row.getSource(),
@@ -147,6 +164,92 @@ public class WebhookService {
                         row.getCreatedAt()))
                 .toList();
     }
+
+    @Transactional(readOnly = true)
+    public CaptureValidationResponse dryRunValidate(WebhookLeadRequest req) {
+        List<String> errors = new java.util.ArrayList<>();
+        List<String> warnings = new java.util.ArrayList<>();
+        if (req == null) {
+            errors.add("Payload is required");
+            return new CaptureValidationResponse(false, false, null, null, null, null, null, errors, warnings);
+        }
+        if (isBlank(req.customerName())) {
+            errors.add("customerName is required");
+        } else if (req.customerName().length() > MAX_NAME) {
+            errors.add("customerName must be at most " + MAX_NAME + " characters");
+        }
+        String normalizedMobile = null;
+        if (isBlank(req.mobileNumber()) || !PhoneUtils.isValidMobile(req.mobileNumber())) {
+            errors.add("mobileNumber must be a valid Indian mobile number");
+        } else {
+            normalizedMobile = PhoneUtils.normalize(req.mobileNumber());
+        }
+        if (!isBlank(req.whatsappNumber()) && !PhoneUtils.isValidMobile(req.whatsappNumber())) {
+            errors.add("whatsappNumber must be a valid Indian mobile number");
+        }
+        if (!isBlank(req.email()) && !EMAIL.matcher(req.email()).matches()) {
+            errors.add("email must be valid");
+        }
+        if (req.numPersons() != null && (req.numPersons() < MIN_PERSONS || req.numPersons() > MAX_PERSONS)) {
+            errors.add("numPersons must be between " + MIN_PERSONS + " and " + MAX_PERSONS);
+        }
+        if (req.budget() != null && !isValidBudget(req.budget())) {
+            errors.add("budget must be non-negative with up to 2 decimals");
+        }
+        if (!req.consentGiven()) {
+            errors.add("consentGiven=true is required under DPDPA");
+        }
+
+        Lead.Source channel = parseSource(req.source());
+        UUID tripId = resolveTripId(req.tripSlug());
+        if (!isBlank(req.tripSlug()) && tripId == null) {
+            warnings.add("No active trip found for tripSlug='" + req.tripSlug().trim() + "'; lead will route by destination/default");
+        }
+        String destination = blankToNull(req.destination());
+        if (destination == null && tripId != null) {
+            destination = trips.findById(tripId).map(Trip::getName).orElse(null);
+        }
+        if (destination == null && tripId == null) {
+            warnings.add("Neither destination nor tripSlug resolved to a trek — lead will show 'No trek attached'");
+        }
+        if (isBlank(req.utmCampaign()) && isBlank(req.utmSource())) {
+            warnings.add("No utm_source or utm_campaign supplied; lead will bucket under Untagged / Direct");
+        }
+
+        Lead dup = null;
+        if (normalizedMobile != null) {
+            dup = leads.findFirstActiveDuplicate(normalizedMobile).orElse(null);
+        }
+        if (dup == null && !isBlank(req.email())) {
+            dup = leads.findFirstActiveDuplicateByEmail(req.email().trim()).orElse(null);
+        }
+        if (dup != null) {
+            warnings.add("Soft duplicate match on active lead (" + dup.getStatus() + ") — webhook will return existing lead");
+        }
+
+        return new CaptureValidationResponse(
+                errors.isEmpty(),
+                dup != null,
+                dup == null ? null : dup.getId(),
+                tripId,
+                destination,
+                normalizedMobile,
+                channel.name(),
+                errors,
+                warnings);
+    }
+
+    public record CaptureValidationResponse(
+            boolean valid,
+            boolean duplicate,
+            UUID duplicateLeadId,
+            UUID matchedTripId,
+            String resolvedDestination,
+            String normalizedMobile,
+            String channel,
+            List<String> errors,
+            List<String> warnings
+    ) {}
 
     static String safeError(String message) {
         if (message == null || message.isBlank()) {

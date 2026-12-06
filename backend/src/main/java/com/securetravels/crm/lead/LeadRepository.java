@@ -214,4 +214,47 @@ public interface LeadRepository extends JpaRepository<Lead, UUID> {
     Page<Lead> findWhatsAppDirectory(@Param("status") String status,
                                      @Param("search") String search,
                                      Pageable pageable);
+
+    @Query(value = """
+            select * from leads l
+            where l.deleted_at is null
+              and l.mobile_digits is not null
+              and length(l.mobile_digits) >= 10
+              and (CAST(:status AS varchar) is null or l.status = :status)
+              and (CAST(:heat AS varchar) is null or l.heat = :heat)
+              and (CAST(:source AS varchar) is null or l.source = :source)
+              and (CAST(:quietBefore AS timestamptz) is null
+                   or l.last_contacted_at is null
+                   or l.last_contacted_at < :quietBefore)
+              and (CAST(:search AS varchar) is null
+                   or lower(l.customer_name) like lower('%' || :search || '%')
+                   or l.mobile_digits like '%' || :search || '%'
+                   or lower(coalesce(l.destination, '')) like lower('%' || :search || '%')
+                   or lower(coalesce(l.whatsapp_number, '')) like lower('%' || :search || '%'))
+            order by l.created_at desc
+            """,
+            countQuery = """
+            select count(*) from leads l
+            where l.deleted_at is null
+              and l.mobile_digits is not null
+              and length(l.mobile_digits) >= 10
+              and (CAST(:status AS varchar) is null or l.status = :status)
+              and (CAST(:heat AS varchar) is null or l.heat = :heat)
+              and (CAST(:source AS varchar) is null or l.source = :source)
+              and (CAST(:quietBefore AS timestamptz) is null
+                   or l.last_contacted_at is null
+                   or l.last_contacted_at < :quietBefore)
+              and (CAST(:search AS varchar) is null
+                   or lower(l.customer_name) like lower('%' || :search || '%')
+                   or l.mobile_digits like '%' || :search || '%'
+                   or lower(coalesce(l.destination, '')) like lower('%' || :search || '%')
+                   or lower(coalesce(l.whatsapp_number, '')) like lower('%' || :search || '%'))
+            """,
+            nativeQuery = true)
+    Page<Lead> findWhatsAppDirectoryFiltered(@Param("status") String status,
+                                             @Param("heat") String heat,
+                                             @Param("source") String source,
+                                             @Param("quietBefore") Instant quietBefore,
+                                             @Param("search") String search,
+                                             Pageable pageable);
 }

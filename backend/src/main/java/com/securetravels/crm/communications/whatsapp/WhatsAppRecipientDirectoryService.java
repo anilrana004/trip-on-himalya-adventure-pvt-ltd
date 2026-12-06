@@ -50,16 +50,43 @@ public class WhatsAppRecipientDirectoryService {
                                                 Boolean eligibleOnly,
                                                 int page,
                                                 int size) {
+        return list(caller, search, status, null, null, null, eligibleOnly, page, size);
+    }
+
+    @Transactional(readOnly = true)
+    public Page<WhatsAppRecipientResponse> list(UserPrincipal caller,
+                                                String search,
+                                                Lead.Status status,
+                                                Lead.Heat heat,
+                                                Lead.Source source,
+                                                Integer quietDays,
+                                                Boolean eligibleOnly,
+                                                int page,
+                                                int size) {
         requireManager(caller);
         int safeSize = Math.min(Math.max(size, 1), 200);
         int safePage = Math.max(page, 0);
 
         String q = blankToNull(search);
         Pageable scan = PageRequest.of(0, SCAN_LIMIT);
-        Page<Lead> raw = leads.findWhatsAppDirectory(
-                status == null ? null : status.name(),
-                q,
-                scan);
+        Page<Lead> raw;
+        if (heat == null && source == null && (quietDays == null || quietDays <= 0)) {
+            raw = leads.findWhatsAppDirectory(
+                    status == null ? null : status.name(),
+                    q,
+                    scan);
+        } else {
+            java.time.Instant quietBefore = (quietDays != null && quietDays > 0)
+                    ? java.time.Instant.now().minus(quietDays, java.time.temporal.ChronoUnit.DAYS)
+                    : null;
+            raw = leads.findWhatsAppDirectoryFiltered(
+                    status == null ? null : status.name(),
+                    heat == null ? null : heat.name(),
+                    source == null ? null : source.name(),
+                    quietBefore,
+                    q,
+                    scan);
+        }
 
         Map<String, WhatsAppRecipientResponse> byDigits = new LinkedHashMap<>();
         for (Lead lead : raw.getContent()) {

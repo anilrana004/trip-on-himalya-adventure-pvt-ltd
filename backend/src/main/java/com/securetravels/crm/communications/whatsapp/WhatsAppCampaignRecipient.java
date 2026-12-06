@@ -72,6 +72,12 @@ public class WhatsAppCampaignRecipient {
     public String getMobile() { return mobile; }
     public String getCustomerName() { return customerName; }
     public Status getStatus() { return status; }
+    public String getSkipReason() { return skipReason; }
+    public String getErrorMessage() { return errorMessage; }
+    public String getProviderRef() { return providerRef; }
+    public int getAttempts() { return attempts; }
+    public Instant getCreatedAt() { return createdAt; }
+    public Instant getProcessedAt() { return processedAt; }
 
     public void markSent(String providerRef) {
         this.status = Status.SENT;

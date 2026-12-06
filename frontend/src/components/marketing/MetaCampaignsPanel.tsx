@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useMemo, useState } from "react";
 import {
   api,
   formatApiError,
@@ -21,6 +21,15 @@ const PRESETS = [
   { value: "last_month", label: "Last month" },
 ];
 
+const LEVELS = [
+  { value: "campaign", label: "Campaign" },
+  { value: "adset", label: "Ad Set" },
+  { value: "ad", label: "Ad" },
+  { value: "account", label: "Account" },
+] as const;
+
+type Level = (typeof LEVELS)[number]["value"];
+
 function statusTone(status?: string | null) {
   const s = (status || "").toUpperCase();
   if (s === "ACTIVE") return "bg-emerald-50 text-emerald-800";
@@ -29,21 +38,22 @@ function statusTone(status?: string | null) {
   return "bg-slate-50 text-slate-700";
 }
 
-function fmtNum(v?: string | null) {
+function fmtNum(v?: string | null, decimals = 2) {
   if (v == null || v === "") return "—";
   const n = Number(v);
   if (Number.isNaN(n)) return v;
-  return n.toLocaleString(undefined, { maximumFractionDigits: 2 });
+  return n.toLocaleString(undefined, { maximumFractionDigits: decimals });
 }
 
-export function MetaCampaignsPanel() {
+export function MetaCampaignsPanel({ metaLeadCount }: { metaLeadCount?: number }) {
   const [accounts, setAccounts] = useState<MetaAdAccount[]>([]);
   const [accountId, setAccountId] = useState("");
   const [campaigns, setCampaigns] = useState<MetaCampaign[]>([]);
   const [cursor, setCursor] = useState<string | null>(null);
   const [hasMore, setHasMore] = useState(false);
   const [insights, setInsights] = useState<MetaInsightRow[]>([]);
-  const [preset, setPreset] = useState("last_7d");
+  const [preset, setPreset] = useState("last_30d");
+  const [level, setLevel] = useState<Level>("campaign");
   const [loadingAccounts, setLoadingAccounts] = useState(true);
   const [loadingCampaigns, setLoadingCampaigns] = useState(false);
   const [loadingInsights, setLoadingInsights] = useState(false);
@@ -100,7 +110,7 @@ export function MetaCampaignsPanel() {
     setLoadingInsights(true);
     setError(null);
     try {
-      const res = await api.getMetaInsights(accountId, { datePreset: preset });
+      const res = await api.getMetaInsights(accountId, { datePreset: preset, level });
       setInsights(res.rows);
       setSyncedAt(new Date().toISOString());
     } catch (err) {
@@ -109,7 +119,7 @@ export function MetaCampaignsPanel() {
     } finally {
       setLoadingInsights(false);
     }
-  }, [accountId, preset]);
+  }, [accountId, preset, level]);
 
   useEffect(() => {
     void loadAccounts();
@@ -118,8 +128,30 @@ export function MetaCampaignsPanel() {
   useEffect(() => {
     if (!accountId) return;
     void loadCampaigns(null, false);
+  }, [accountId, loadCampaigns]);
+
+  useEffect(() => {
+    if (!accountId) return;
     void loadInsights();
-  }, [accountId, loadCampaigns, loadInsights]);
+  }, [accountId, loadInsights]);
+
+  const activeAccount = accounts.find((a) => a.id === accountId);
+  const currency = activeAccount?.currency || "";
+
+  const totals = useMemo(() => {
+    let impr = 0;
+    let clicks = 0;
+    let spend = 0;
+    for (const r of insights) {
+      impr += Number(r.impressions || 0) || 0;
+      clicks += Number(r.clicks || 0) || 0;
+      spend += Number(r.spend || 0) || 0;
+    }
+    const ctr = impr > 0 ? (clicks / impr) * 100 : 0;
+    const cpc = clicks > 0 ? spend / clicks : 0;
+    const estCpl = metaLeadCount && metaLeadCount > 0 ? spend / metaLeadCount : null;
+    return { impr, clicks, spend, ctr, cpc, estCpl };
+  }, [insights, metaLeadCount]);
 
   function onAccountChange(id: string) {
     setAccountId(id);
@@ -161,6 +193,24 @@ export function MetaCampaignsPanel() {
           </select>
         </label>
 
+        <div className="text-sm">
+          <span className="mb-1 block font-medium text-slate-700">Breakdown level</span>
+          <div className="flex rounded-lg border border-slate-300 bg-slate-50 p-0.5">
+            {LEVELS.map((l) => (
+              <button
+                key={l.value}
+                type="button"
+                onClick={() => setLevel(l.value)}
+                className={`rounded-md px-2.5 py-1 text-xs font-medium transition ${
+                  level === l.value ? "bg-slate-900 text-white" : "text-slate-600 hover:text-slate-900"
+                }`}
+              >
+                {l.label}
+              </button>
+            ))}
+          </div>
+        </div>
+
         <button
           type="button"
           onClick={() => {
@@ -199,9 +249,129 @@ export function MetaCampaignsPanel() {
 
       {accountId && (
         <>
+          {insights.length > 0 && (
+            <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-5">
+              <div className="rounded-xl border border-slate-200 bg-white px-4 py-3">
+                <div className="text-[11px] font-medium uppercase tracking-wide text-slate-400">Ad Spend</div>
+                <div className="mt-1 text-lg font-semibold tabular-nums text-slate-900">
+                  {currency ? `${currency} ` : ""}
+                  {totals.spend.toLocaleString(undefined, { maximumFractionDigits: 2 })}
+                </div>
+              </div>
+              <div className="rounded-xl border border-slate-200 bg-white px-4 py-3">
+                <div className="text-[11px] font-medium uppercase tracking-wide text-slate-400">Impressions</div>
+                <div className="mt-1 text-lg font-semibold tabular-nums text-slate-900">
+                  {totals.impr.toLocaleString()}
+                </div>
+              </div>
+              <div className="rounded-xl border border-slate-200 bg-white px-4 py-3">
+                <div className="text-[11px] font-medium uppercase tracking-wide text-slate-400">Clicks &amp; CTR</div>
+                <div className="mt-1 text-lg font-semibold tabular-nums text-slate-900">
+                  {totals.clicks.toLocaleString()}{" "}
+                  <span className="text-xs font-normal text-slate-500">({totals.ctr.toFixed(2)}%)</span>
+                </div>
+              </div>
+              <div className="rounded-xl border border-slate-200 bg-white px-4 py-3">
+                <div className="text-[11px] font-medium uppercase tracking-wide text-slate-400">Avg CPC</div>
+                <div className="mt-1 text-lg font-semibold tabular-nums text-slate-900">
+                  {currency ? `${currency} ` : ""}
+                  {totals.cpc.toFixed(2)}
+                </div>
+              </div>
+              <div className="rounded-xl border border-slate-200 bg-white px-4 py-3">
+                <div className="text-[11px] font-medium uppercase tracking-wide text-slate-400">
+                  Blended Cost / Meta Lead
+                </div>
+                <div className="mt-1 text-lg font-semibold tabular-nums text-slate-900">
+                  {totals.estCpl != null
+                    ? `${currency ? `${currency} ` : ""}${totals.estCpl.toFixed(0)}`
+                    : "—"}
+                </div>
+              </div>
+            </div>
+          )}
+
           <section className="overflow-hidden rounded-xl border border-slate-200 bg-white">
             <div className="flex items-center justify-between border-b border-slate-100 px-4 py-3">
-              <h2 className="text-sm font-semibold text-slate-900">Campaigns</h2>
+              <h2 className="text-sm font-semibold text-slate-900">
+                Performance ({LEVELS.find((l) => l.value === level)?.label})
+              </h2>
+              {loadingInsights && <span className="text-xs text-slate-400">Loading…</span>}
+            </div>
+            {insights.length === 0 && !loadingInsights ? (
+              <p className="px-4 py-8 text-center text-sm text-slate-500">
+                No insight rows for this range (empty Meta result, not a silent failure).
+              </p>
+            ) : (
+              <div className="overflow-x-auto">
+                <table className="min-w-full text-left text-sm">
+                  <thead className="bg-slate-50 text-xs uppercase tracking-wide text-slate-500">
+                    <tr>
+                      <th className="px-4 py-2 font-medium">
+                        {level === "ad"
+                          ? "Ad"
+                          : level === "adset"
+                            ? "Ad Set"
+                            : level === "account"
+                              ? "Account"
+                              : "Campaign"}
+                      </th>
+                      {(level === "adset" || level === "ad") && (
+                        <th className="px-4 py-2 font-medium">Campaign</th>
+                      )}
+                      <th className="px-4 py-2 font-medium">Impr.</th>
+                      <th className="px-4 py-2 font-medium">Clicks</th>
+                      <th className="px-4 py-2 font-medium">Spend</th>
+                      <th className="px-4 py-2 font-medium">CPC</th>
+                      <th className="px-4 py-2 font-medium">CPM</th>
+                      <th className="px-4 py-2 font-medium">CTR</th>
+                      <th className="px-4 py-2 font-medium">Dates</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {insights.map((row, i) => {
+                      const primaryLabel =
+                        level === "ad"
+                          ? row.adName || row.adId || row.campaignName || "—"
+                          : level === "adset"
+                            ? row.adsetName || row.adsetId || row.campaignName || "—"
+                            : level === "account"
+                              ? activeAccount?.name || accountId
+                              : row.campaignName || row.campaignId || "—";
+                      const secondaryId =
+                        level === "ad" ? row.adId : level === "adset" ? row.adsetId : row.campaignId;
+                      return (
+                        <tr key={`${row.adId ?? row.adsetId ?? row.campaignId ?? "row"}-${i}`} className="border-t border-slate-100">
+                          <td className="px-4 py-2.5">
+                            <div className="font-medium text-slate-900">{primaryLabel}</div>
+                            {secondaryId && <div className="text-[11px] font-mono text-slate-400">{secondaryId}</div>}
+                          </td>
+                          {(level === "adset" || level === "ad") && (
+                            <td className="px-4 py-2.5 text-xs text-slate-600">
+                              {row.campaignName || row.campaignId || "—"}
+                            </td>
+                          )}
+                          <td className="px-4 py-2.5 tabular-nums">{fmtNum(row.impressions, 0)}</td>
+                          <td className="px-4 py-2.5 tabular-nums">{fmtNum(row.clicks, 0)}</td>
+                          <td className="px-4 py-2.5 tabular-nums">{fmtNum(row.spend)}</td>
+                          <td className="px-4 py-2.5 tabular-nums">{fmtNum(row.cpc)}</td>
+                          <td className="px-4 py-2.5 tabular-nums">{fmtNum(row.cpm)}</td>
+                          <td className="px-4 py-2.5 tabular-nums">{fmtNum(row.ctr)}%</td>
+                          <td className="px-4 py-2.5 text-xs text-slate-500">
+                            {row.dateStart || "—"} → {row.dateStop || "—"}
+                          </td>
+                        </tr>
+                      );
+                    })}
+                  </tbody>
+                </table>
+              </div>
+            )}
+          </section>
+
+          <section className="overflow-hidden rounded-xl border border-slate-200 bg-white">
+            <div className="flex items-center justify-between border-b border-slate-100 px-4 py-3">
+              <h2 className="text-sm font-semibold text-slate-900">Ad Campaigns in Account</h2>
               {loadingCampaigns && <span className="text-xs text-slate-400">Loading…</span>}
             </div>
             {campaigns.length === 0 && !loadingCampaigns ? (
@@ -222,7 +392,7 @@ export function MetaCampaignsPanel() {
                       <tr key={c.id} className="border-t border-slate-100">
                         <td className="px-4 py-2.5">
                           <div className="font-medium text-slate-900">{c.name || "—"}</div>
-                          <div className="text-xs text-slate-400">{c.id}</div>
+                          <div className="text-xs font-mono text-slate-400">{c.id}</div>
                         </td>
                         <td className="px-4 py-2.5">
                           <span
@@ -253,53 +423,6 @@ export function MetaCampaignsPanel() {
                 >
                   Load more
                 </button>
-              </div>
-            )}
-          </section>
-
-          <section className="overflow-hidden rounded-xl border border-slate-200 bg-white">
-            <div className="flex items-center justify-between border-b border-slate-100 px-4 py-3">
-              <h2 className="text-sm font-semibold text-slate-900">Performance</h2>
-              {loadingInsights && <span className="text-xs text-slate-400">Loading…</span>}
-            </div>
-            {insights.length === 0 && !loadingInsights ? (
-              <p className="px-4 py-8 text-center text-sm text-slate-500">
-                No insight rows for this range (empty Meta result, not a silent failure).
-              </p>
-            ) : (
-              <div className="overflow-x-auto">
-                <table className="min-w-full text-left text-sm">
-                  <thead className="bg-slate-50 text-xs uppercase tracking-wide text-slate-500">
-                    <tr>
-                      <th className="px-4 py-2 font-medium">Campaign</th>
-                      <th className="px-4 py-2 font-medium">Impr.</th>
-                      <th className="px-4 py-2 font-medium">Clicks</th>
-                      <th className="px-4 py-2 font-medium">Spend</th>
-                      <th className="px-4 py-2 font-medium">CPC</th>
-                      <th className="px-4 py-2 font-medium">CPM</th>
-                      <th className="px-4 py-2 font-medium">CTR</th>
-                      <th className="px-4 py-2 font-medium">Dates</th>
-                    </tr>
-                  </thead>
-                  <tbody>
-                    {insights.map((row, i) => (
-                      <tr key={`${row.campaignId ?? "row"}-${i}`} className="border-t border-slate-100">
-                        <td className="px-4 py-2.5 font-medium text-slate-900">
-                          {row.campaignName || row.campaignId || "—"}
-                        </td>
-                        <td className="px-4 py-2.5">{fmtNum(row.impressions)}</td>
-                        <td className="px-4 py-2.5">{fmtNum(row.clicks)}</td>
-                        <td className="px-4 py-2.5">{fmtNum(row.spend)}</td>
-                        <td className="px-4 py-2.5">{fmtNum(row.cpc)}</td>
-                        <td className="px-4 py-2.5">{fmtNum(row.cpm)}</td>
-                        <td className="px-4 py-2.5">{fmtNum(row.ctr)}</td>
-                        <td className="px-4 py-2.5 text-xs text-slate-500">
-                          {row.dateStart || "—"} → {row.dateStop || "—"}
-                        </td>
-                      </tr>
-                    ))}
-                  </tbody>
-                </table>
               </div>
             )}
           </section>

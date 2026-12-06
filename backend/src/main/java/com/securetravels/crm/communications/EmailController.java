@@ -74,6 +74,7 @@ public class EmailController {
                         "code", t.getCode(),
                         "label", t.getLabel(),
                         "subjectLine", t.getSubjectLine() == null ? "" : t.getSubjectLine(),
+                        "body", t.getBody() == null ? "" : t.getBody(),
                         "expectedParams", t.getExpectedParams(),
                         "category", t.getCategory().name(),
                         "approvalStatus", t.getApprovalStatus().name()))
@@ -148,5 +149,20 @@ public class EmailController {
     @PreAuthorize("hasAnyRole('MANAGER', 'ADMIN', 'CEO')")
     public BulkEmailCampaignResponse getCampaign(@PathVariable UUID id, @CurrentUser UserPrincipal caller) {
         return campaigns.get(id, caller);
+    }
+
+    @Operation(summary = "Per-recipient delivery breakdown for one email campaign")
+    @GetMapping("/campaigns/{id}/recipients")
+    @PreAuthorize("hasAnyRole('MANAGER', 'ADMIN', 'CEO')")
+    public List<BulkEmailCampaignService.EmailCampaignRecipientRow> campaignRecipients(
+            @PathVariable UUID id, @CurrentUser UserPrincipal caller) {
+        return campaigns.listRecipients(id, caller);
+    }
+
+    @Operation(summary = "Cancel a queued or running email campaign")
+    @PostMapping("/campaigns/{id}/cancel")
+    @PreAuthorize("hasAnyRole('MANAGER', 'ADMIN', 'CEO')")
+    public BulkEmailCampaignResponse cancelCampaign(@PathVariable UUID id, @CurrentUser UserPrincipal caller) {
+        return campaigns.cancel(id, caller);
     }
 }

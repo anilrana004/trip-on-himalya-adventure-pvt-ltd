@@ -103,4 +103,13 @@ public class WhatsAppCampaign {
             this.completedAt = Instant.now();
         }
     }
+
+    public boolean cancel() {
+        if (this.status == Status.COMPLETED || this.status == Status.CANCELLED) {
+            return false;
+        }
+        this.status = Status.CANCELLED;
+        this.completedAt = Instant.now();
+        return true;
+    }
 }

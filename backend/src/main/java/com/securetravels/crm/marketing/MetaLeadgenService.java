@@ -3,10 +3,13 @@ package com.securetravels.crm.marketing;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.securetravels.crm.common.config.AppProperties;
+import com.securetravels.crm.common.exception.BadRequestException;
+import com.securetravels.crm.common.exception.NotFoundException;
 import com.securetravels.crm.common.exception.WebhookSignatureException;
 import com.securetravels.crm.common.util.PhoneUtils;
 import com.securetravels.crm.lead.Lead;
 import com.securetravels.crm.lead.LeadService;
+import com.securetravels.crm.lead.dto.LeadAttribution;
 import com.securetravels.crm.lead.dto.LeadCreateRequest;
 import com.securetravels.crm.trip.Trip;
 import com.securetravels.crm.trip.TripRepository;
@@ -147,6 +150,18 @@ public class MetaLeadgenService {
         tryProcess(event);
     }
 
+    /** Manually retry a FAILED (or stuck RECEIVED) Meta leadgen event from Ad Channels. */
+    public MetaLeadgenEvent retryEvent(UUID eventId) {
+        MetaLeadgenEvent event = events.findById(eventId)
+                .orElseThrow(() -> new NotFoundException("Meta leadgen event not found"));
+        if (event.getStatus() == MetaLeadgenEvent.Status.PROCESSED
+                || event.getStatus() == MetaLeadgenEvent.Status.DUPLICATE) {
+            throw new BadRequestException("Event already processed (status=" + event.getStatus() + ")");
+        }
+        tryProcess(event);
+        return events.findById(eventId).orElse(event);
+    }
+
     private void tryProcess(MetaLeadgenEvent event) {
         try {
             if (!props.getMeta().configured()) {
@@ -232,6 +247,11 @@ public class MetaLeadgenService {
             User owner = roundRobin.assignForEnquiry(tripId, destination, event.getCampaignId());
             LeadService.LeadIngestResult result =
                     leadService.createFromMeta(request, owner.getId(), event.getMetaLeadId());
+            if (result != null && result.lead() != null) {
+                leadService.attachAttribution(
+                        result.lead().id(),
+                        LeadAttribution.ofMeta(event.getCampaignId(), event.getAdId(), event.getFormId()));
+            }
 
             if (result.duplicate()) {
                 event.markDuplicate(result.lead().id());

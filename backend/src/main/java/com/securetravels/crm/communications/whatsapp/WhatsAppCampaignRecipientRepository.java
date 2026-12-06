@@ -10,4 +10,6 @@ public interface WhatsAppCampaignRecipientRepository extends JpaRepository<Whats
 
     List<WhatsAppCampaignRecipient> findByStatusOrderByCreatedAtAsc(
             WhatsAppCampaignRecipient.Status status, Pageable pageable);
+
+    List<WhatsAppCampaignRecipient> findByCampaignIdOrderByCreatedAtAsc(UUID campaignId);
 }

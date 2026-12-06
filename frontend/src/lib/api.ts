@@ -715,6 +715,7 @@ export type InboxListParams = {
   status?: string;
   channel?: string;
   unreadOnly?: boolean;
+  search?: string;
   page?: number;
   size?: number;
 };
@@ -1292,10 +1293,16 @@ export const api = {
       "/api/leads/sources",
     ),
 
-  getWebsiteAttempts: () =>
+  getWebsiteAttempts: (params: { status?: string; source?: string; limit?: number } = {}) =>
     request<{ id: string; source?: string; status: string; errorMessage?: string | null; leadId?: string | null; createdAt: string }[]>(
-      "/api/capture/website-attempts",
+      `/api/capture/website-attempts${qs(params)}`,
     ),
+
+  validateCapturePayload: (payload: Record<string, unknown>) =>
+    request<CaptureValidationResult>("/api/capture/validate", {
+      method: "POST",
+      body: JSON.stringify(payload),
+    }),
 
   getLead: (id: string) => request<Lead>(`/api/leads/${id}`),
 
@@ -1773,7 +1780,18 @@ export const api = {
     request<TimelineEntry[]>(`/api/timeline/${subjectType}/${subjectId}`),
 
   getWhatsAppTemplates: () =>
-    request<{ code: string; label: string; expectedParams: number; enabled: boolean }[]>("/api/whatsapp/templates"),
+    request<
+      {
+        code: string;
+        interaktName?: string;
+        label: string;
+        languageCode?: string;
+        expectedParams: number;
+        enabled: boolean;
+        category?: string;
+        approvalStatus?: string;
+      }[]
+    >("/api/whatsapp/templates"),
 
   sendWhatsApp: (payload: {
     subjectType: "LEAD" | "CUSTOMER" | "BOOKING";
@@ -1788,13 +1806,24 @@ export const api = {
     }),
 
   getEmailTemplates: () =>
-    request<{ code: string; label: string; subjectLine: string; expectedParams: number }[]>("/api/v1/email/templates"),
+    request<
+      {
+        code: string;
+        label: string;
+        subjectLine: string;
+        body?: string;
+        expectedParams: number;
+        category?: string;
+        approvalStatus?: string;
+      }[]
+    >("/api/v1/email/templates"),
 
   sendEmail: (payload: {
     subjectType: "LEAD" | "CUSTOMER" | "BOOKING";
     subjectId: string;
     templateCode?: string;
     email: string;
+    subject?: string;
     bodyValues?: string[];
   }) =>
     request<{ id: string; status: string }>("/api/v1/email/send", {
@@ -1819,6 +1848,12 @@ export const api = {
 
   getEmailCampaign: (id: string) => request<EmailCampaignSummary>(`/api/v1/email/campaigns/${id}`),
 
+  getEmailCampaignRecipients: (id: string) =>
+    request<CampaignRecipientRow[]>(`/api/v1/email/campaigns/${id}/recipients`),
+
+  cancelEmailCampaign: (id: string) =>
+    request<EmailCampaignSummary>(`/api/v1/email/campaigns/${id}/cancel`, { method: "POST" }),
+
   createWhatsAppCampaign: (payload: {
     name: string;
     leadIds: string[];
@@ -1836,9 +1871,18 @@ export const api = {
   getWhatsAppCampaign: (id: string) =>
     request<WhatsAppCampaignSummary>(`/api/whatsapp/campaigns/${id}`),
 
+  getWhatsAppCampaignRecipients: (id: string) =>
+    request<CampaignRecipientRow[]>(`/api/whatsapp/campaigns/${id}/recipients`),
+
+  cancelWhatsAppCampaign: (id: string) =>
+    request<WhatsAppCampaignSummary>(`/api/whatsapp/campaigns/${id}/cancel`, { method: "POST" }),
+
   getWhatsAppRecipients: (params: {
     search?: string;
     status?: string;
+    heat?: string;
+    source?: string;
+    quietDays?: number;
     eligibleOnly?: boolean;
     page?: number;
     size?: number;
@@ -1850,6 +1894,32 @@ export const api = {
 
   getZapierAutomationStatus: () =>
     request<ZapierAutomationStatus>("/api/v1/automation/zapier/status"),
+
+  getAutomationWorkflows: () =>
+    request<AutomationWorkflowsOverview>("/api/v1/automation/workflows"),
+
+  getAutomationWorkflowRuns: (id: string, params: { status?: string; limit?: number } = {}) =>
+    request<AutomationWorkflowRun[]>(`/api/v1/automation/workflows/${id}/runs${qs(params)}`),
+
+  pauseAutomationWorkflow: (id: string) =>
+    request<{ workflowId: string; versionNumber: number; status: string }>(
+      `/api/v1/automation/workflows/${id}/pause`,
+      { method: "POST" },
+    ),
+
+  resumeAutomationWorkflow: (id: string) =>
+    request<{ workflowId: string; versionNumber: number; status: string }>(
+      `/api/v1/automation/workflows/${id}/resume`,
+      { method: "POST" },
+    ),
+
+  getAutomationFailures: (params: { status?: string; limit?: number } = {}) =>
+    request<AutomationWorkflowFailure[]>(`/api/v1/automation/workflows/failures${qs(params)}`),
+
+  resolveAutomationFailure: (id: string) =>
+    request<AutomationWorkflowFailure>(`/api/v1/automation/workflows/failures/${id}/resolve`, {
+      method: "POST",
+    }),
 
   getFinanceOverview: (params: { from?: string; to?: string } = {}) =>
     request<FinanceOverview>(`/api/finance/overview${qs(params)}`),
@@ -2147,6 +2217,46 @@ export const api = {
 
   getMetaDiagnostics: () => request<MetaDiagnostics>("/api/marketing/meta/diagnostics"),
 
+  getMetaLeadgenEvents: (params: { status?: string; days?: number; limit?: number } = {}) =>
+    request<MetaLeadgenReport>(`/api/marketing/meta/leadgen-events${qs(params)}`),
+
+  retryMetaLeadgenEvent: (id: string) =>
+    request<{ id: string; metaLeadId: string; status: string; leadId: string; errorMessage: string }>(
+      `/api/marketing/meta/leadgen-events/${encodeURIComponent(id)}/retry`,
+      { method: "POST" },
+    ),
+
+  getMarketingOverview: (params: { range?: string; from?: string; to?: string } = {}) =>
+    request<MarketingOverview>(`/api/marketing/overview${qs(params)}`),
+
+  getCampaignLeads: (params: {
+    source?: string;
+    campaignKey?: string;
+    status?: string;
+    heat?: string;
+    search?: string;
+    range?: string;
+    from?: string;
+    to?: string;
+    page?: number;
+    size?: number;
+  } = {}) =>
+    request<CampaignLeadsPage>(`/api/marketing/campaigns/leads${qs(params)}`),
+
+  getLandingPagesReport: (params: { range?: string; from?: string; to?: string } = {}) =>
+    request<LandingPagesReport>(`/api/marketing/landing-pages${qs(params)}`),
+
+  getLandingPageLeads: (
+    tripId: string,
+    params: { range?: string; from?: string; to?: string; limit?: number } = {},
+  ) =>
+    request<CampaignLeadRow[]>(
+      `/api/marketing/landing-pages/${encodeURIComponent(tripId)}/leads${qs(params)}`,
+    ),
+
+  getCaptureSummary: (days = 30) =>
+    request<CaptureSummary>(`/api/marketing/capture/summary${qs({ days })}`),
+
   getPipelineStages: () => request<PipelineStage[]>("/api/pipeline-stages"),
 
   getOpportunities: (params: OpportunityListParams = {}) =>
@@ -2202,6 +2312,10 @@ export type MetaPage<T> = {
 export type MetaInsightRow = {
   campaignId?: string | null;
   campaignName?: string | null;
+  adsetId?: string | null;
+  adsetName?: string | null;
+  adId?: string | null;
+  adName?: string | null;
   impressions?: string | null;
   clicks?: string | null;
   spend?: string | null;
@@ -2268,4 +2382,303 @@ export type MetaDiagnostics = {
     missingForLeads: string[];
     missingPageAccess: string[];
   };
+};
+
+export type MarketingTopline = {
+  leads: number;
+  open: number;
+  contacted: number;
+  quoted: number;
+  booked: number;
+  lost: number;
+  conversionRate: number;
+  contactedRate: number;
+  pipelineValue: number;
+  bookedRevenue: number;
+  collectedRevenue: number;
+  avgResponseMinutes?: number | null;
+};
+
+export type MarketingChannelRow = {
+  source: string;
+  leads: number;
+  open: number;
+  contacted: number;
+  interested: number;
+  quoted: number;
+  booked: number;
+  lost: number;
+  conversionRate: number;
+  contactedRate: number;
+  pipelineValue: number;
+  bookedRevenue: number;
+  collectedRevenue: number;
+  avgResponseMinutes?: number | null;
+};
+
+export type CampaignAttributionRow = {
+  campaignKey: string;
+  source: string;
+  utmSource?: string | null;
+  utmMedium?: string | null;
+  metaCampaignId?: string | null;
+  metaFormId?: string | null;
+  leads: number;
+  open: number;
+  quoted: number;
+  booked: number;
+  lost: number;
+  conversionRate: number;
+  pipelineValue: number;
+  bookedRevenue: number;
+  lastLeadAt?: string | null;
+};
+
+export type MarketingOverview = {
+  range: string;
+  from?: string | null;
+  to?: string | null;
+  topline: MarketingTopline;
+  channels: MarketingChannelRow[];
+  campaigns: CampaignAttributionRow[];
+  daily: { day: string; leads: number; booked: number }[];
+};
+
+export type CampaignLeadRow = {
+  id: string;
+  customerName: string;
+  mobileNumber: string;
+  whatsappNumber?: string | null;
+  email?: string | null;
+  source: string;
+  status: string;
+  heat: string;
+  destination?: string | null;
+  tripId?: string | null;
+  budget?: number | null;
+  ownerId?: string | null;
+  ownerName?: string | null;
+  consentGiven: boolean;
+  callCount: number;
+  lastContactedAt?: string | null;
+  followUpDate?: string | null;
+  followUpAt?: string | null;
+  utmSource?: string | null;
+  utmMedium?: string | null;
+  utmCampaign?: string | null;
+  utmContent?: string | null;
+  landingPage?: string | null;
+  metaCampaignId?: string | null;
+  metaAdId?: string | null;
+  metaFormId?: string | null;
+  bookingRef?: string | null;
+  bookedRevenue?: number | null;
+  createdAt: string;
+};
+
+export type CampaignLeadsPage = {
+  content: CampaignLeadRow[];
+  totalElements: number;
+  totalPages: number;
+  page: number;
+  size: number;
+};
+
+export type LandingPageRow = {
+  tripId: string;
+  name: string;
+  slug: string;
+  category: string;
+  active: boolean;
+  baseCost?: number | null;
+  durationDays: number;
+  hasCoverImage: boolean;
+  hasMetaTitle: boolean;
+  hasMetaDescription: boolean;
+  hasContentBrief: boolean;
+  upcomingBatches: number;
+  reviewCount: number;
+  faqCount: number;
+  readinessScore: number;
+  enquiries: number;
+  open: number;
+  contacted: number;
+  quoted: number;
+  booked: number;
+  lost: number;
+  conversionRate: number;
+  pipelineValue: number;
+  bookedRevenue: number;
+  lastEnquiryAt?: string | null;
+};
+
+export type LandingPagesReport = {
+  range: string;
+  summary: {
+    totalPages: number;
+    livePages: number;
+    seoReadyPages: number;
+    highReadinessPages: number;
+    totalEnquiries: number;
+    openEnquiries: number;
+    quotedEnquiries: number;
+    bookedEnquiries: number;
+    conversionRate: number;
+    bookedRevenue: number;
+    unmatchedEnquiries: number;
+  };
+  pages: LandingPageRow[];
+};
+
+export type CaptureSummary = {
+  days: number;
+  webhookSources: {
+    source: string;
+    total: number;
+    success: number;
+    duplicate: number;
+    failed: number;
+    lastAttemptAt?: string | null;
+  }[];
+  topRejections: { reason: string; count: number }[];
+  metaLeadgen: {
+    total: number;
+    processed: number;
+    duplicate: number;
+    failed: number;
+    lastEventAt?: string | null;
+  };
+  leadsBySource: Record<string, number>;
+};
+
+export type CaptureValidationResult = {
+  valid: boolean;
+  duplicate: boolean;
+  duplicateLeadId?: string | null;
+  matchedTripId?: string | null;
+  resolvedDestination?: string | null;
+  normalizedMobile?: string | null;
+  channel?: string | null;
+  errors: string[];
+  warnings: string[];
+};
+
+export type MetaLeadgenReport = {
+  days: number;
+  stats: {
+    total: number;
+    processed: number;
+    duplicate: number;
+    failed: number;
+    lastEventAt?: string | null;
+  };
+  forms: {
+    formId: string;
+    pageId?: string | null;
+    campaignId?: string | null;
+    events: number;
+    processed: number;
+    duplicate: number;
+    failed: number;
+    booked: number;
+    lastEventAt?: string | null;
+  }[];
+  events: {
+    id: string;
+    metaLeadId: string;
+    pageId?: string | null;
+    formId?: string | null;
+    adId?: string | null;
+    campaignId?: string | null;
+    leadId?: string | null;
+    leadName?: string | null;
+    leadSource?: string | null;
+    leadStatus?: string | null;
+    ownerName?: string | null;
+    status: string;
+    errorMessage?: string | null;
+    createdAt: string;
+    processedAt?: string | null;
+  }[];
+};
+
+export type AutomationWorkflowsOverview = {
+  outbox: {
+    pending: number;
+    processing: number;
+    processed24h: number;
+    failed: number;
+  };
+  runs: {
+    running: number;
+    waiting: number;
+    succeeded7d: number;
+    failed7d: number;
+    openFailures: number;
+  };
+  workflows: {
+    id: string;
+    slug: string;
+    name: string;
+    description?: string | null;
+    versionNumber?: number | null;
+    status?: string | null;
+    publishedAt?: string | null;
+    triggerKind?: string | null;
+    triggerSummary?: string | null;
+    stepCount: number;
+    steps: { id: string; order: number; action: string; summary: string }[];
+    totalRuns: number;
+    runningCount: number;
+    waitingCount: number;
+    succeeded7d: number;
+    failed7d: number;
+    openFailures: number;
+    lastRunAt?: string | null;
+  }[];
+};
+
+export type AutomationWorkflowRun = {
+  id: string;
+  workflowId: string;
+  entity: string;
+  subjectId: string;
+  subjectLabel: string;
+  triggerEvent: string;
+  status: string;
+  position?: string | null;
+  lastError?: string | null;
+  startedAt: string;
+  finishedAt?: string | null;
+};
+
+export type AutomationWorkflowFailure = {
+  id: string;
+  runId: string;
+  stepId?: string | null;
+  workflowId: string;
+  workflowSlug?: string | null;
+  workflowName?: string | null;
+  entity: string;
+  subjectId: string;
+  subjectLabel: string;
+  error: string;
+  attempts: number;
+  status: string;
+  createdAt: string;
+};
+
+export type CampaignRecipientRow = {
+  id: string;
+  leadId: string;
+  mobile?: string;
+  email?: string;
+  customerName: string;
+  status: string;
+  skipReason?: string | null;
+  errorMessage?: string | null;
+  providerRef?: string | null;
+  attempts: number;
+  createdAt: string;
+  processedAt?: string | null;
 };

@@ -15,11 +15,30 @@ type Props = {
   onLaunched: (campaign: WhatsAppCampaignSummary) => void;
 };
 
+type TemplateOption = {
+  code: string;
+  label: string;
+  expectedParams: number;
+  category?: string;
+};
+
+const PARAM_HINTS: Record<string, string[]> = {
+  LEAD_FOLLOW_UP: ["{{1}} Trek / destination", "{{2}} Guest name"],
+  PACKAGE_DETAILS: ["{{1}} Trek", "{{2}} Reference", "{{3}} Guest name", "{{4}} Departure"],
+  ITINERARY: ["{{1}} Trek", "{{2}} Reference", "{{3}} Guest name", "{{4}} Departure"],
+  PRICE_DETAILS: ["{{1}} Trek", "{{2}} Reference", "{{3}} Guest name", "{{4}} Departure"],
+  PAYMENT_LINK: ["{{1}} Trek", "{{2}} Reference", "{{3}} Guest name", "{{4}} Departure"],
+  BOOKING_CONFIRMED: ["{{1}} Trek", "{{2}} Reference", "{{3}} Guest name", "{{4}} Departure"],
+  BALANCE_DUE: ["{{1}} Trek", "{{2}} Reference", "{{3}} Guest name", "{{4}} Departure"],
+  DOCUMENT_LINK: ["{{1}} Trek", "{{2}} Reference", "{{3}} Guest name", "{{4}} Departure"],
+  POST_TRIP_REVIEW: ["{{1}} Trek", "{{2}} Reference", "{{3}} Guest name"],
+};
+
 export function BulkWhatsAppCampaignModal({ leadIds, leads, onClose, onLaunched }: Props) {
   const [name, setName] = useState("");
   const [body, setBody] = useState("");
   const [templateCode, setTemplateCode] = useState("LEAD_FOLLOW_UP");
-  const [templates, setTemplates] = useState<{ code: string; label: string }[]>([]);
+  const [templates, setTemplates] = useState<TemplateOption[]>([]);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
@@ -40,10 +59,15 @@ export function BulkWhatsAppCampaignModal({ leadIds, leads, onClose, onLaunched 
         setTemplates(
           rows
             .filter((r) => r.enabled !== false)
-            .map((r) => ({ code: r.code, label: r.label })),
+            .map((r) => ({
+              code: r.code,
+              label: r.label,
+              expectedParams: r.expectedParams,
+              category: r.category,
+            })),
         ),
       )
-      .catch(() => setTemplates([{ code: "LEAD_FOLLOW_UP", label: "Lead follow-up" }]));
+      .catch(() => setTemplates([{ code: "LEAD_FOLLOW_UP", label: "Lead follow-up", expectedParams: 2 }]));
   }, []);
 
   useEffect(() => {
@@ -52,8 +76,13 @@ export function BulkWhatsAppCampaignModal({ leadIds, leads, onClose, onLaunched 
       month: "short",
       year: "numeric",
     });
-    setName(`WA follow-up · ${selectedLeads.length} leads · ${today}`);
-  }, [selectedLeads.length]);
+    setName(`WA follow-up · ${leadIds.length} leads · ${today}`);
+  }, [leadIds.length]);
+
+  const currentTpl = templates.find((t) => t.code === templateCode);
+  const sampleLead = eligible[0];
+  const sampleTrek = sampleLead?.destination || "your Himalayan trek";
+  const sampleName = sampleLead?.customerName || "Guest";
 
   async function launch() {
     if (!name.trim()) {
@@ -84,7 +113,7 @@ export function BulkWhatsAppCampaignModal({ leadIds, leads, onClose, onLaunched 
         <div className="border-b border-slate-100 px-5 py-4">
           <h2 className="text-lg font-semibold text-slate-900">Bulk WhatsApp campaign</h2>
           <p className="mt-1 text-sm text-slate-500">
-            Queues consented leads with a mobile. CRM delivers each template through SendGate (sandbox/Interakt).
+            Queues consented leads with a mobile. CRM delivers each template through SendGate (Meta Cloud / Interakt).
           </p>
         </div>
 
@@ -117,31 +146,43 @@ export function BulkWhatsAppCampaignModal({ leadIds, leads, onClose, onLaunched 
               onChange={(e) => setTemplateCode(e.target.value)}
               className="w-full rounded-xl border border-slate-200 px-3 py-2 text-sm"
             >
-              {(templates.length ? templates : [{ code: "LEAD_FOLLOW_UP", label: "Lead follow-up" }]).map(
+              {(templates.length ? templates : [{ code: "LEAD_FOLLOW_UP", label: "Lead follow-up", expectedParams: 2 }]).map(
                 (t) => (
                   <option key={t.code} value={t.code}>
-                    {t.label} ({t.code})
+                    {t.label} ({t.code}){t.category ? ` · ${t.category}` : ""}
                   </option>
                 ),
               )}
             </select>
           </label>
 
+          <div className="rounded-xl border border-emerald-200 bg-emerald-50/40 p-3 text-xs text-slate-700">
+            <div className="font-semibold text-emerald-900">
+              Preview ({currentTpl?.expectedParams ?? 2} params auto-filled per lead)
+            </div>
+            <div className="mt-1 text-slate-600">
+              Params: {(PARAM_HINTS[templateCode] || ["{{1}} Trek", "{{2}} Guest"]).join(" · ")}
+            </div>
+            <div className="mt-1.5 rounded-lg bg-white px-2.5 py-2 text-[11px] text-slate-700">
+              Sample for {sampleName}: “Hi {sampleName}, following up on your {sampleTrek} enquiry with Trip On Himalaya…”
+            </div>
+          </div>
+
           <label className="block">
             <span className="mb-1 block text-xs font-semibold text-slate-600">
-              Note <span className="font-normal text-slate-400">(optional)</span>
+              Campaign note <span className="font-normal text-slate-400">(internal audit note)</span>
             </span>
             <textarea
               value={body}
               onChange={(e) => setBody(e.target.value)}
-              rows={4}
+              rows={3}
               placeholder="Optional note stored on the campaign"
               className="w-full rounded-xl border border-slate-200 px-3 py-2 text-sm outline-none ring-emerald-500 focus:ring-2"
             />
           </label>
 
           <p className="text-[11px] text-slate-500">
-            Delivery is native CRM SendGate only. Skips no phone, no consent, or WhatsApp-suppressed numbers.
+            Consent &amp; STOP suppression enforced automatically by SendGate before delivery.
           </p>
         </div>
 

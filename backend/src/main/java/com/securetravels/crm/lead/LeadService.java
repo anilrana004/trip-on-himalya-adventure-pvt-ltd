@@ -16,6 +16,7 @@ import com.securetravels.crm.common.util.XssSanitizer;
 import com.securetravels.crm.customer.Customer360;
 import com.securetravels.crm.customer.Customer360Repository;
 import com.securetravels.crm.lead.dto.LeadActivityResponse;
+import com.securetravels.crm.lead.dto.LeadAttribution;
 import com.securetravels.crm.lead.dto.LeadCallAttemptRequest;
 import com.securetravels.crm.lead.dto.LeadCallAttemptResponse;
 import com.securetravels.crm.lead.dto.LeadCreateRequest;
@@ -121,7 +122,27 @@ public class LeadService {
      */
     @Transactional
     public LeadResponse createAutomated(LeadCreateRequest request, UUID ownerId) {
-        return createInternal(request, ownerId, null);
+        return createInternal(request, ownerId, null, null);
+    }
+
+    @Transactional
+    public LeadResponse createAutomated(LeadCreateRequest request, UUID ownerId, LeadAttribution attribution) {
+        return createInternal(request, ownerId, null, attribution);
+    }
+
+    @Transactional
+    public void attachAttribution(UUID leadId, LeadAttribution attribution) {
+        if (leadId == null || attribution == null || attribution.isEmpty()) {
+            return;
+        }
+        leads.findById(leadId).ifPresent(lead -> {
+            lead.applyAttribution(
+                    attribution.utmSource(), attribution.utmMedium(), attribution.utmCampaign(),
+                    attribution.utmContent(), attribution.utmTerm(),
+                    attribution.landingPage(), attribution.referrer(),
+                    attribution.metaCampaignId(), attribution.metaAdId(), attribution.metaFormId());
+            leads.save(lead);
+        });
     }
 
     /**
@@ -150,7 +171,7 @@ public class LeadService {
             return new LeadIngestResult(toResponse(phoneDup), true);
         }
 
-        LeadResponse created = createInternal(request, ownerId, null);
+        LeadResponse created = createInternal(request, ownerId, null, null);
         Lead saved = leads.findById(created.id()).orElseThrow();
         saved.setMetaLeadId(metaLeadId);
         leads.save(saved);
@@ -160,6 +181,11 @@ public class LeadService {
     public record LeadIngestResult(LeadResponse lead, boolean duplicate) {}
 
     private LeadResponse createInternal(LeadCreateRequest request, UUID ownerId, UUID createdBy) {
+        return createInternal(request, ownerId, createdBy, null);
+    }
+
+    private LeadResponse createInternal(LeadCreateRequest request, UUID ownerId, UUID createdBy,
+                                        LeadAttribution attribution) {
         // DPDPA: explicit consent is mandatory to hold a prospect's PII.
         if (request.consentGiven() == null || !request.consentGiven()) {
             throw new BadRequestException("Explicit consent (consentGiven=true) is required to create a lead");
@@ -204,6 +230,13 @@ public class LeadService {
             lead.setCustomer360Id(customer.getId());
         }
         lead.setAccountId(requireActiveAccount(request.accountId()));
+        if (attribution != null && !attribution.isEmpty()) {
+            lead.applyAttribution(
+                    attribution.utmSource(), attribution.utmMedium(), attribution.utmCampaign(),
+                    attribution.utmContent(), attribution.utmTerm(),
+                    attribution.landingPage(), attribution.referrer(),
+                    attribution.metaCampaignId(), attribution.metaAdId(), attribution.metaFormId());
+        }
         lead.setHeat(scoringService.score(lead));
 
         Lead saved = leads.save(lead);

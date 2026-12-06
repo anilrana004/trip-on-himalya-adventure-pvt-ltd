@@ -8,10 +8,13 @@ public record WhatsAppTemplateResponse(
         String label,
         String languageCode,
         int expectedParams,
-        boolean enabled) {
+        boolean enabled,
+        String category,
+        String approvalStatus) {
 
     public static WhatsAppTemplateResponse from(WhatsAppTemplate t) {
         return new WhatsAppTemplateResponse(t.getCode(), t.getInteraktName(), t.getLabel(),
-                t.getLanguageCode(), t.getExpectedParams(), t.isEnabled());
+                t.getLanguageCode(), t.getExpectedParams(), t.isEnabled(),
+                t.getCategory().name(), t.getApprovalStatus().name());
     }
 }

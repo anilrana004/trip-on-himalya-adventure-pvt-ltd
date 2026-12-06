@@ -81,6 +81,18 @@ public class CommunicationThreadService {
     }
 
     @Transactional(readOnly = true)
+    public org.springframework.data.domain.Page<CommunicationThread> inbox(UUID assignedTo, ThreadStatus status,
+                                                                          CommunicationChannel channel,
+                                                                          boolean unreadOnly,
+                                                                          String search,
+                                                                          org.springframework.data.domain.Pageable pageable) {
+        if (search == null || search.isBlank()) {
+            return threads.inbox(assignedTo, status, channel, unreadOnly, pageable);
+        }
+        return threads.inboxSearch(assignedTo, status, channel, unreadOnly, search.trim(), pageable);
+    }
+
+    @Transactional(readOnly = true)
     public CommunicationThread get(UUID threadId) {
         return threads.findById(threadId)
                 .orElseThrow(() -> new NotFoundException("Communication thread not found: " + threadId));

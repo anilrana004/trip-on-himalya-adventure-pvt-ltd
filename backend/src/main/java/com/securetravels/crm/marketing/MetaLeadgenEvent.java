@@ -78,6 +78,8 @@ public class MetaLeadgenEvent {
     public Status getStatus() { return status; }
     public String getErrorMessage() { return errorMessage; }
     public UUID getLeadId() { return leadId; }
+    public Instant getCreatedAt() { return createdAt; }
+    public Instant getProcessedAt() { return processedAt; }
 
     public void markProcessed(UUID leadId) {
         this.leadId = leadId;

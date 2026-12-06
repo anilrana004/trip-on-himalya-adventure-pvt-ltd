@@ -138,6 +138,45 @@ public class BulkWhatsAppCampaignService {
         return BulkWhatsAppCampaignResponse.from(campaign);
     }
 
+    @Transactional(readOnly = true)
+    public List<WhatsAppCampaignRecipientRow> listRecipients(UUID id, UserPrincipal caller) {
+        requireManager(caller);
+        campaigns.findById(id).orElseThrow(() -> new NotFoundException("Campaign not found"));
+        return recipients.findByCampaignIdOrderByCreatedAtAsc(id).stream()
+                .map(r -> new WhatsAppCampaignRecipientRow(
+                        r.getId(), r.getLeadId(), r.getMobile(), r.getCustomerName(),
+                        r.getStatus().name(), r.getSkipReason(), r.getErrorMessage(),
+                        r.getProviderRef(), r.getAttempts(), r.getCreatedAt(), r.getProcessedAt()))
+                .toList();
+    }
+
+    @Transactional
+    public BulkWhatsAppCampaignResponse cancel(UUID id, UserPrincipal caller) {
+        requireManager(caller);
+        WhatsAppCampaign campaign = campaigns.findById(id)
+                .orElseThrow(() -> new NotFoundException("Campaign not found"));
+        if (!campaign.cancel()) {
+            throw new BadRequestException("Campaign is already " + campaign.getStatus());
+        }
+        List<WhatsAppCampaignRecipient> rows = recipients.findByCampaignIdOrderByCreatedAtAsc(id);
+        for (WhatsAppCampaignRecipient r : rows) {
+            if (r.getStatus() == WhatsAppCampaignRecipient.Status.QUEUED) {
+                r.markSkipped("cancelled by manager");
+                campaign.incrementSkipped();
+            }
+        }
+        audit.record("WHATSAPP_CAMPAIGN", campaign.getId(), AuditAction.UPDATE,
+                "status", "QUEUED/RUNNING", "CANCELLED");
+        return BulkWhatsAppCampaignResponse.from(campaign);
+    }
+
+    public record WhatsAppCampaignRecipientRow(
+            UUID id, UUID leadId, String mobile, String customerName,
+            String status, String skipReason, String errorMessage,
+            String providerRef, int attempts,
+            java.time.Instant createdAt, java.time.Instant processedAt
+    ) {}
+
     @Transactional
     public int processBatch(int limit) {
         List<WhatsAppCampaignRecipient> batch = recipients.findByStatusOrderByCreatedAtAsc(

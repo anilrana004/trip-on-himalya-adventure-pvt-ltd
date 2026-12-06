@@ -141,6 +141,36 @@ public class Lead extends Auditable {
     @Column(name = "meta_lead_id", length = 64)
     private String metaLeadId;
 
+    @Column(name = "utm_source", length = 120)
+    private String utmSource;
+
+    @Column(name = "utm_medium", length = 120)
+    private String utmMedium;
+
+    @Column(name = "utm_campaign", length = 200)
+    private String utmCampaign;
+
+    @Column(name = "utm_content", length = 200)
+    private String utmContent;
+
+    @Column(name = "utm_term", length = 200)
+    private String utmTerm;
+
+    @Column(name = "landing_page", length = 500)
+    private String landingPage;
+
+    @Column(name = "referrer", length = 500)
+    private String referrer;
+
+    @Column(name = "meta_campaign_id", length = 64)
+    private String metaCampaignId;
+
+    @Column(name = "meta_ad_id", length = 64)
+    private String metaAdId;
+
+    @Column(name = "meta_form_id", length = 64)
+    private String metaFormId;
+
     /** Soft-delete / archive. Null = active in CRM lists and dashboard counts. */
     @Column(name = "deleted_at")
     private Instant deletedAt;
@@ -200,6 +230,16 @@ public class Lead extends Auditable {
     public Instant getLastContactedAt() { return lastContactedAt; }
     public int getCallCount() { return callCount; }
     public String getMetaLeadId() { return metaLeadId; }
+    public String getUtmSource() { return utmSource; }
+    public String getUtmMedium() { return utmMedium; }
+    public String getUtmCampaign() { return utmCampaign; }
+    public String getUtmContent() { return utmContent; }
+    public String getUtmTerm() { return utmTerm; }
+    public String getLandingPage() { return landingPage; }
+    public String getReferrer() { return referrer; }
+    public String getMetaCampaignId() { return metaCampaignId; }
+    public String getMetaAdId() { return metaAdId; }
+    public String getMetaFormId() { return metaFormId; }
     public Instant getDeletedAt() { return deletedAt; }
     public UUID getDeletedBy() { return deletedBy; }
     public String getDeletionReason() { return deletionReason; }
@@ -268,6 +308,29 @@ public class Lead extends Auditable {
     public void setCallCount(int callCount) { this.callCount = Math.max(0, callCount); }
     public void incrementCallCount() { this.callCount = this.callCount + 1; }
     public void setMetaLeadId(String metaLeadId) { this.metaLeadId = metaLeadId; }
+
+    public void applyAttribution(String utmSource, String utmMedium, String utmCampaign,
+                                 String utmContent, String utmTerm,
+                                 String landingPage, String referrer,
+                                 String metaCampaignId, String metaAdId, String metaFormId) {
+        if (this.utmSource == null) this.utmSource = cleanAttr(utmSource, 120);
+        if (this.utmMedium == null) this.utmMedium = cleanAttr(utmMedium, 120);
+        if (this.utmCampaign == null) this.utmCampaign = cleanAttr(utmCampaign, 200);
+        if (this.utmContent == null) this.utmContent = cleanAttr(utmContent, 200);
+        if (this.utmTerm == null) this.utmTerm = cleanAttr(utmTerm, 200);
+        if (this.landingPage == null) this.landingPage = cleanAttr(landingPage, 500);
+        if (this.referrer == null) this.referrer = cleanAttr(referrer, 500);
+        if (this.metaCampaignId == null) this.metaCampaignId = cleanAttr(metaCampaignId, 64);
+        if (this.metaAdId == null) this.metaAdId = cleanAttr(metaAdId, 64);
+        if (this.metaFormId == null) this.metaFormId = cleanAttr(metaFormId, 64);
+    }
+
+    private static String cleanAttr(String raw, int maxLen) {
+        if (raw == null || raw.isBlank()) return null;
+        String safe = XssSanitizer.text(raw.trim());
+        if (safe == null || safe.isBlank()) return null;
+        return safe.length() <= maxLen ? safe : safe.substring(0, maxLen);
+    }
 
     public void softDelete(UUID actorId, String reason) {
         this.deletedAt = Instant.now();

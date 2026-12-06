@@ -2,263 +2,319 @@
 
 import Link from "next/link";
 import { useCallback, useEffect, useMemo, useState } from "react";
-import { api, formatApiError, type Lead, type Trip } from "@/lib/api";
-import { STAGE_LABEL } from "@/lib/leadUi";
-
-type SourceRow = { source: string; total: number; open: number; quoted: number; booked: number; lost: number };
+import {
+  api,
+  formatApiError,
+  type CampaignLeadRow,
+  type LandingPageRow,
+  type LandingPagesReport,
+} from "@/lib/api";
+import { SOURCE_LABEL, STAGE_LABEL } from "@/lib/leadUi";
 
 const UNMATCHED = "__unmatched";
 
-function norm(value?: string | null) {
-  return (value || "")
-    .trim()
-    .toLowerCase()
-    .replace(/[^a-z0-9]+/g, " ")
-    .replace(/\s+/g, " ")
-    .trim();
+function money(val?: number | null) {
+  if (!val) return "₹0";
+  return `₹${Math.round(val).toLocaleString("en-IN")}`;
 }
 
-function nextStep(lead: Lead): { label: string; href: string } {
-  if (lead.status === "BOOKING_CONFIRMED") return { label: "Open the booking", href: "/bookings" };
-  if ((lead.status === "QUOTATION_SENT" || lead.status === "INTERESTED") && lead.id) {
-    return { label: "Open the deal", href: `/deals?leadId=${lead.id}` };
+function nextStep(lead: CampaignLeadRow): { label: string; href: string } {
+  if (lead.status === "BOOKING_CONFIRMED") return { label: "Open booking", href: "/bookings" };
+  if (lead.status === "QUOTATION_SENT" || lead.status === "INTERESTED") {
+    return { label: "Open deal", href: `/deals?leadId=${lead.id}` };
   }
-  if (lead.status === "LOST") return { label: "See the lead", href: "/leads" };
+  if (lead.status === "LOST") return { label: "Review lead", href: `/leads/${lead.id}` };
   if (lead.tripId) return { label: "Quote this trek", href: `/bookings?leadId=${lead.id}` };
-  return { label: "Attach this trek, then quote", href: "/leads" };
-}
-
-function matchTrip(lead: Lead, trips: Trip[]): Trip | undefined {
-  if (lead.tripId) {
-    const byId = trips.find((trip) => trip.id === lead.tripId);
-    if (byId) return byId;
-  }
-  const destination = norm(lead.destination);
-  if (!destination) return undefined;
-  return trips.find((trip) => norm(trip.name) === destination || norm(trip.slug) === destination);
+  return { label: "Attach trek & quote", href: `/leads/${lead.id}` };
 }
 
 export function LandingPagesDesk() {
-  const [trips, setTrips] = useState<Trip[]>([]);
-  const [leads, setLeads] = useState<Lead[]>([]);
-  const [website, setWebsite] = useState<SourceRow | null>(null);
-  const [leadTotal, setLeadTotal] = useState(0);
-  const [selected, setSelected] = useState<string | null>(null);
+  const [range, setRange] = useState("all");
+  const [report, setReport] = useState<LandingPagesReport | null>(null);
   const [query, setQuery] = useState("");
+  const [viewFilter, setViewFilter] = useState<"all" | "with_enquiries" | "needs_work" | "live">("all");
+  const [selected, setSelected] = useState<string | null>(null);
+  const [drillLeads, setDrillLeads] = useState<CampaignLeadRow[]>([]);
   const [loading, setLoading] = useState(true);
+  const [loadingDrill, setLoadingDrill] = useState(false);
+  const [copiedId, setCopiedId] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
 
-  const reload = useCallback(() => {
+  const loadReport = useCallback(() => {
     setLoading(true);
     setError(null);
-    Promise.all([
-      api.getTrips(false),
-      api.getLeads({ source: "WEBSITE", page: 0, size: 100 }),
-      api.getLeadSources().catch(() => [] as SourceRow[]),
-    ])
-      .then(([catalogue, page, sources]) => {
-        setTrips(catalogue);
-        setLeads(page.content);
-        setLeadTotal(Number(page.totalElements || 0));
-        setWebsite(sources.find((row) => row.source === "WEBSITE") ?? null);
-      })
+    api
+      .getLandingPagesReport({ range })
+      .then(setReport)
       .catch((err) => setError(formatApiError(err, "Could not load landing pages")))
       .finally(() => setLoading(false));
-  }, []);
+  }, [range]);
 
   useEffect(() => {
-    reload();
-  }, [reload]);
+    loadReport();
+  }, [loadReport]);
 
-  const grouped = useMemo(() => {
-    const byTrip = new Map<string, Lead[]>();
-    const unmatched: Lead[] = [];
-    for (const lead of leads) {
-      const trip = matchTrip(lead, trips);
-      if (!trip?.id) {
-        unmatched.push(lead);
-        continue;
-      }
-      const bucket = byTrip.get(trip.id) ?? [];
-      bucket.push(lead);
-      byTrip.set(trip.id, bucket);
+  useEffect(() => {
+    if (!selected) {
+      setDrillLeads([]);
+      return;
     }
-    return { byTrip, unmatched };
-  }, [leads, trips]);
+    setLoadingDrill(true);
+    api
+      .getLandingPageLeads(selected, { range, limit: 100 })
+      .then(setDrillLeads)
+      .catch((err) => setError(formatApiError(err, "Could not load landing page enquiries")))
+      .finally(() => setLoadingDrill(false));
+  }, [selected, range]);
 
-  const pages = useMemo(() => {
-    const needle = norm(query);
-    return trips
-      .filter((trip) => !needle || norm(trip.name).includes(needle) || norm(trip.slug).includes(needle))
-      .slice()
-      .sort((a, b) => (grouped.byTrip.get(b.id || "")?.length || 0) - (grouped.byTrip.get(a.id || "")?.length || 0) || (a.name || "").localeCompare(b.name || ""));
-  }, [trips, query, grouped.byTrip]);
+  const filteredPages = useMemo(() => {
+    const list = report?.pages ?? [];
+    const q = query.trim().toLowerCase();
+    return list.filter((p) => {
+      if (q && !p.name.toLowerCase().includes(q) && !p.slug.toLowerCase().includes(q)) return false;
+      if (viewFilter === "with_enquiries" && p.enquiries === 0) return false;
+      if (viewFilter === "needs_work" && p.readinessScore >= 80) return false;
+      if (viewFilter === "live" && !p.active) return false;
+      return true;
+    });
+  }, [report, query, viewFilter]);
 
-  const selectedTrip = trips.find((trip) => trip.id === selected);
-  const selectedLeads = selected === UNMATCHED ? grouped.unmatched : selected ? grouped.byTrip.get(selected) ?? [] : [];
-  const now = new Date();
-  const today = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, "0")}-${String(now.getDate()).padStart(2, "0")}`;
-  const counts = website ?? {
-    source: "WEBSITE",
-    total: leadTotal,
-    open: leads.filter((lead) => lead.status === "NEW" || lead.status === "INTERESTED").length,
-    quoted: leads.filter((lead) => lead.status === "QUOTATION_SENT").length,
-    booked: leads.filter((lead) => lead.status === "BOOKING_CONFIRMED").length,
-    lost: leads.filter((lead) => lead.status === "LOST").length,
-  };
+  const summary = report?.summary;
+  const selectedPage = report?.pages.find((p) => p.tripId === selected);
+
+  function copyUtm(trip: LandingPageRow) {
+    const url = `https://www.triponhimalaya.com/treks/${encodeURIComponent(trip.slug)}?utm_source=landing_page&utm_medium=organic&utm_campaign=${encodeURIComponent(trip.slug)}`;
+    void navigator.clipboard.writeText(url);
+    setCopiedId(trip.tripId);
+    setTimeout(() => setCopiedId(null), 1500);
+  }
 
   return (
     <div className="space-y-4">
       {error && <p className="rounded-md bg-red-50 px-3 py-2 text-sm text-red-700">{error}</p>}
-      <p className="text-sm text-slate-600">
-        Each trek is a landing page. A website form creates a lead when it sends that trek&apos;s name as the destination. These rows are those enquiries, and the next step on each one.
-      </p>
 
-      <div className="grid gap-3 sm:grid-cols-4">
-        {[
-          ["Website enquiries", counts.total],
-          ["Still open", counts.open],
-          ["Quoted", counts.quoted],
-          ["Booked", counts.booked],
-        ].map(([label, value]) => (
-          <div key={String(label)} className="rounded-xl border border-slate-200 bg-white px-4 py-3">
-            <div className="text-[11px] font-medium uppercase tracking-wide text-slate-400">{label}</div>
-            <div className="mt-1 text-xl font-semibold tabular-nums text-slate-900">{value}</div>
-          </div>
-        ))}
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <p className="text-sm text-slate-600">
+          Every published trek is a landing page. Combines Storefront, Website, and tagged landing-page enquiries with SEO/content readiness and confirmed revenue.
+        </p>
+        <div className="flex gap-1.5">
+          {[
+            { id: "all", label: "All time" },
+            { id: "7d", label: "7d" },
+            { id: "30d", label: "30d" },
+            { id: "90d", label: "90d" },
+          ].map((r) => (
+            <button
+              key={r.id}
+              type="button"
+              onClick={() => setRange(r.id)}
+              className={`rounded-full px-3 py-1 text-xs font-medium ${
+                range === r.id ? "bg-slate-900 text-white" : "border border-slate-300 text-slate-700"
+              }`}
+            >
+              {r.label}
+            </button>
+          ))}
+        </div>
       </div>
 
-      {leadTotal > leads.length && (
-        <p className="text-xs text-slate-500">
-          Trek counts use the latest {leads.length} of {leadTotal} website enquiries. The totals above are the full website book. Older rows stay on Leads.
-        </p>
-      )}
+      {/* Summary KPIs */}
+      <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-5">
+        <div className="rounded-xl border border-slate-200 bg-white px-4 py-3">
+          <div className="text-[11px] font-medium uppercase tracking-wide text-slate-400">Live &amp; SEO Ready</div>
+          <div className="mt-1 text-2xl font-semibold tabular-nums text-slate-900">
+            {summary ? `${summary.livePages}/${summary.totalPages}` : "—"}
+          </div>
+          <div className="text-xs text-slate-500">
+            {summary ? `${summary.seoReadyPages} with SEO title+desc` : ""}
+          </div>
+        </div>
+        <div className="rounded-xl border border-slate-200 bg-white px-4 py-3">
+          <div className="text-[11px] font-medium uppercase tracking-wide text-slate-400">Page Enquiries</div>
+          <div className="mt-1 text-2xl font-semibold tabular-nums text-slate-900">
+            {summary?.totalEnquiries ?? 0}
+          </div>
+          <div className="text-xs text-slate-500">
+            {summary ? `${summary.openEnquiries} open · ${summary.quotedEnquiries} quoted` : "Storefront + Website"}
+          </div>
+        </div>
+        <div className="rounded-xl border border-slate-200 bg-white px-4 py-3">
+          <div className="text-[11px] font-medium uppercase tracking-wide text-slate-400">Booked &amp; Win %</div>
+          <div className="mt-1 text-2xl font-semibold tabular-nums text-emerald-700">
+            {summary?.bookedEnquiries ?? 0}{" "}
+            <span className="text-sm font-normal text-slate-500">({summary?.conversionRate ?? 0}%)</span>
+          </div>
+          <div className="text-xs text-slate-500">Full website + storefront book</div>
+        </div>
+        <div className="rounded-xl border border-slate-200 bg-white px-4 py-3">
+          <div className="text-[11px] font-medium uppercase tracking-wide text-slate-400">Page Revenue</div>
+          <div className="mt-1 text-2xl font-semibold tabular-nums text-slate-900">
+            {money(summary?.bookedRevenue)}
+          </div>
+          <div className="text-xs text-slate-500">Confirmed trek bookings</div>
+        </div>
+        <button
+          type="button"
+          onClick={() => setSelected(selected === UNMATCHED ? null : UNMATCHED)}
+          className={`rounded-xl border px-4 py-3 text-left transition ${
+            selected === UNMATCHED ? "border-slate-900 bg-slate-900 text-white" : "border-slate-200 bg-white"
+          }`}
+        >
+          <div className={`text-[11px] font-medium uppercase tracking-wide ${selected === UNMATCHED ? "text-slate-300" : "text-slate-400"}`}>
+            Unmatched Forms
+          </div>
+          <div className="mt-1 text-2xl font-semibold tabular-nums">
+            {summary?.unmatchedEnquiries ?? 0}
+          </div>
+          <div className={`text-xs ${selected === UNMATCHED ? "text-slate-300" : "text-slate-500"}`}>
+            Click to inspect &amp; map trek
+          </div>
+        </button>
+      </div>
 
+      {/* Filter toolbar */}
       <div className="flex flex-wrap items-center gap-2">
         <input
           value={query}
-          onChange={(event) => setQuery(event.target.value)}
-          placeholder="Find a trek"
+          onChange={(e) => setQuery(e.target.value)}
+          placeholder="Find a trek or slug…"
           className="w-full max-w-xs rounded-lg border border-slate-300 px-3 py-1.5 text-sm"
         />
-        {grouped.unmatched.length > 0 && (
+        {(
+          [
+            ["all", "All treks"],
+            ["with_enquiries", "With enquiries"],
+            ["needs_work", "Needs SEO / readiness"],
+            ["live", "Live only"],
+          ] as const
+        ).map(([k, label]) => (
           <button
+            key={k}
             type="button"
-            onClick={() => setSelected(UNMATCHED)}
-            className={`rounded-full px-3 py-1 text-sm ${selected === UNMATCHED ? "bg-slate-900 text-white" : "border border-slate-300 text-slate-700"}`}
+            onClick={() => setViewFilter(k)}
+            className={`rounded-full px-3 py-1 text-xs font-medium ${
+              viewFilter === k ? "bg-slate-900 text-white" : "border border-slate-300 text-slate-700"
+            }`}
           >
-            Destination is not a trek · {grouped.unmatched.length}
+            {label}
           </button>
-        )}
+        ))}
       </div>
 
+      {/* Pages Table */}
       <section className="overflow-hidden rounded-xl border border-slate-200 bg-white">
-        <table className="w-full text-left text-sm">
-          <thead className="bg-slate-50 text-xs uppercase tracking-wide text-slate-400">
-            <tr>
-              <th className="px-3 py-2 font-medium">Trek</th>
-              <th className="px-3 py-2 font-medium">Page</th>
-              <th className="px-3 py-2 font-medium">Enquiries</th>
-              <th className="px-3 py-2 font-medium">Next</th>
-            </tr>
-          </thead>
-          <tbody>
-            {loading ? (
-              <tr><td colSpan={4} className="px-3 py-8 text-center text-slate-400">Loading pages…</td></tr>
-            ) : pages.length === 0 ? (
-              <tr>
-                <td colSpan={4} className="px-3 py-8 text-center text-sm text-slate-500">
-                  No trek matches that name.
-                </td>
-              </tr>
-            ) : (
-              pages.map((trip) => {
-                const rows = grouped.byTrip.get(trip.id || "") ?? [];
-                const open = rows.filter((lead) => lead.status === "NEW" || lead.status === "INTERESTED").length;
-                const active = trip.active !== false;
-                return (
-                  <tr
-                    key={trip.id}
-                    className={`border-t border-slate-100 ${selected === trip.id ? "bg-slate-50" : ""}`}
-                  >
-                    <td className="px-3 py-2">
-                      <button type="button" onClick={() => setSelected(trip.id || null)} className="text-left">
-                        <div className="font-medium text-slate-900">{trip.name}</div>
-                        <div className="text-xs text-slate-400">{trip.slug || "No slug"}</div>
-                      </button>
-                    </td>
-                    <td className="px-3 py-2 text-slate-600">
-                      <div>{active ? "Live" : "Draft"}</div>
-                      <div className="text-xs text-slate-400">
-                        {trip.metaDescription ? "Search description set" : "No search description"}
-                      </div>
-                    </td>
-                    <td className="px-3 py-2 tabular-nums text-slate-700">
-                      {rows.length === 0 ? "0" : `${rows.length}${open ? ` · ${open} open` : ""}`}
-                    </td>
-                    <td className="px-3 py-2 text-xs">
-                      {open > 0 ? (
-                        <button type="button" onClick={() => setSelected(trip.id || null)} className="font-medium text-sky-700 hover:underline">
-                          Follow up {open}
-                        </button>
-                      ) : !trip.metaDescription ? (
-                        <Link href={`/trips/seo?tripId=${trip.id}`} className="font-medium text-sky-700 hover:underline">
-                          Write the search description
-                        </Link>
-                      ) : (
-                        <span className="text-slate-400">No website enquiry names this trek yet</span>
-                      )}
-                    </td>
-                  </tr>
-                );
-              })
-            )}
-          </tbody>
-        </table>
-      </section>
-
-      {selected && (
-        <section className="overflow-hidden rounded-xl border border-slate-200 bg-white">
-          <div className="flex items-center justify-between border-b border-slate-100 px-3 py-2 text-sm">
-            <span className="font-medium text-slate-900">
-              {selected === UNMATCHED ? "Destination is not a trek" : selectedTrip?.name}
-            </span>
-            <span className="text-xs text-slate-500">{selectedLeads.length} enquiries</span>
-          </div>
+        <div className="overflow-x-auto">
           <table className="w-full text-left text-sm">
             <thead className="bg-slate-50 text-xs uppercase tracking-wide text-slate-400">
               <tr>
-                <th className="px-3 py-2 font-medium">Enquiry</th>
-                <th className="px-3 py-2 font-medium">Stage</th>
-                <th className="px-3 py-2 font-medium">Owner</th>
+                <th className="px-3 py-2 font-medium">Trek Landing Page</th>
+                <th className="px-3 py-2 font-medium">Page Readiness</th>
+                <th className="px-3 py-2 text-right font-medium">Enquiries</th>
+                <th className="px-3 py-2 text-right font-medium">Quoted</th>
+                <th className="px-3 py-2 text-right font-medium">Booked</th>
+                <th className="px-3 py-2 text-right font-medium">Conv %</th>
+                <th className="px-3 py-2 text-right font-medium">Revenue</th>
                 <th className="px-3 py-2 font-medium">Next</th>
               </tr>
             </thead>
             <tbody>
-              {selectedLeads.length === 0 ? (
+              {loading ? (
                 <tr>
-                  <td colSpan={4} className="px-3 py-8 text-center text-sm text-slate-500">
-                    No website enquiry names this trek yet. The form must send the destination as {selectedTrip?.name || "the trek name"}.
+                  <td colSpan={8} className="px-3 py-8 text-center text-slate-400">
+                    Loading landing pages…
+                  </td>
+                </tr>
+              ) : filteredPages.length === 0 ? (
+                <tr>
+                  <td colSpan={8} className="px-3 py-8 text-center text-sm text-slate-500">
+                    No trek landing pages match that filter.
                   </td>
                 </tr>
               ) : (
-                selectedLeads.map((lead) => {
-                  const step = nextStep(lead);
+                filteredPages.map((p) => {
+                  const isSelected = selected === p.tripId;
                   return (
-                    <tr key={lead.id} className="border-t border-slate-100">
-                      <td className="px-3 py-2">
-                        <div className="font-medium text-slate-900">{lead.customerName}</div>
-                        <div className="text-xs text-slate-400">{lead.destination || "No destination"}</div>
-                      </td>
-                      <td className="px-3 py-2 text-slate-600">{STAGE_LABEL[lead.status || ""] || lead.status}</td>
-                      <td className="px-3 py-2 text-slate-600">{lead.ownerName || "Unassigned"}</td>
-                      <td className="px-3 py-2">
-                        <Link href={step.href} className="text-xs font-medium text-sky-700 hover:underline">{step.label}</Link>
-                        {lead.followUpDate && lead.status !== "LOST" && lead.status !== "BOOKING_CONFIRMED" && (
-                          <div className="text-[11px] text-slate-400">
-                            {lead.followUpDate < today ? `Follow-up was due ${lead.followUpDate}` : `Follow up ${lead.followUpDate}`}
+                    <tr
+                      key={p.tripId}
+                      className={`border-t border-slate-100 hover:bg-slate-50 ${isSelected ? "bg-sky-50/70" : ""}`}
+                    >
+                      <td className="px-3 py-2.5">
+                        <button
+                          type="button"
+                          onClick={() => setSelected(isSelected ? null : p.tripId)}
+                          className="text-left"
+                        >
+                          <div className="font-medium text-slate-900">{p.name}</div>
+                          <div className="text-xs text-slate-400">
+                            /{p.slug} · {p.durationDays}d · {money(p.baseCost)}
                           </div>
-                        )}
+                        </button>
+                      </td>
+                      <td className="px-3 py-2.5">
+                        <div className="flex items-center gap-2">
+                          <div className="h-1.5 w-16 overflow-hidden rounded-full bg-slate-100">
+                            <div
+                              className={`h-full ${
+                                p.readinessScore >= 80
+                                  ? "bg-emerald-600"
+                                  : p.readinessScore >= 50
+                                    ? "bg-amber-500"
+                                    : "bg-rose-500"
+                              }`}
+                              style={{ width: `${p.readinessScore}%` }}
+                            />
+                          </div>
+                          <span className="text-xs font-semibold tabular-nums text-slate-700">
+                            {p.readinessScore}%
+                          </span>
+                        </div>
+                        <div className="mt-1 flex flex-wrap gap-1 text-[10px]">
+                          <span className={`rounded px-1.5 py-0.5 ${p.active ? "bg-emerald-50 text-emerald-700" : "bg-slate-100 text-slate-500"}`}>
+                            {p.active ? "Live" : "Draft"}
+                          </span>
+                          <span className={`rounded px-1.5 py-0.5 ${p.hasCoverImage ? "bg-emerald-50 text-emerald-700" : "bg-amber-50 text-amber-800"}`}>
+                            {p.hasCoverImage ? "Cover" : "No cover"}
+                          </span>
+                          <span className={`rounded px-1.5 py-0.5 ${p.hasMetaTitle && p.hasMetaDescription ? "bg-emerald-50 text-emerald-700" : "bg-amber-50 text-amber-800"}`}>
+                            {p.hasMetaTitle && p.hasMetaDescription ? "SEO OK" : "Fix SEO"}
+                          </span>
+                          <span className={`rounded px-1.5 py-0.5 ${p.upcomingBatches > 0 ? "bg-sky-50 text-sky-700" : "bg-slate-100 text-slate-500"}`}>
+                            {p.upcomingBatches} batches
+                          </span>
+                        </div>
+                      </td>
+                      <td className="px-3 py-2.5 text-right tabular-nums">
+                        <div className="font-medium text-slate-900">{p.enquiries}</div>
+                        {p.open > 0 && <div className="text-[11px] text-amber-700">{p.open} open</div>}
+                      </td>
+                      <td className="px-3 py-2.5 text-right tabular-nums text-slate-600">{p.quoted}</td>
+                      <td className="px-3 py-2.5 text-right tabular-nums font-medium text-emerald-700">{p.booked}</td>
+                      <td className="px-3 py-2.5 text-right tabular-nums">
+                        {p.enquiries > 0 ? `${p.conversionRate}%` : "—"}
+                      </td>
+                      <td className="px-3 py-2.5 text-right tabular-nums text-slate-900">{money(p.bookedRevenue)}</td>
+                      <td className="px-3 py-2.5 text-xs">
+                        <div className="flex flex-wrap items-center gap-2">
+                          <button
+                            type="button"
+                            onClick={() => setSelected(isSelected ? null : p.tripId)}
+                            className="font-medium text-sky-700 hover:underline"
+                          >
+                            {p.enquiries > 0 ? `Enquiries (${p.enquiries})` : "Inspect"}
+                          </button>
+                          {(!p.hasMetaTitle || !p.hasMetaDescription) && (
+                            <Link href={`/trips/seo?tripId=${p.tripId}`} className="font-medium text-amber-700 hover:underline">
+                              SEO
+                            </Link>
+                          )}
+                          <button
+                            type="button"
+                            onClick={() => copyUtm(p)}
+                            className="text-slate-500 hover:text-slate-900"
+                          >
+                            {copiedId === p.tripId ? "Copied" : "Copy URL"}
+                          </button>
+                        </div>
                       </td>
                     </tr>
                   );
@@ -266,6 +322,88 @@ export function LandingPagesDesk() {
               )}
             </tbody>
           </table>
+        </div>
+      </section>
+
+      {/* Drill-down enquiries */}
+      {selected && (
+        <section className="overflow-hidden rounded-xl border border-slate-200 bg-white">
+          <div className="flex items-center justify-between border-b border-slate-100 px-4 py-2.5 text-sm">
+            <div>
+              <span className="font-semibold text-slate-900">
+                {selected === UNMATCHED ? "Unmatched Destination Enquiries" : selectedPage?.name || "Trek Enquiries"}
+              </span>
+              <span className="ml-2 text-xs text-slate-500">({drillLeads.length} rows)</span>
+            </div>
+            <button
+              type="button"
+              onClick={() => setSelected(null)}
+              className="text-xs font-medium text-slate-500 hover:text-slate-900"
+            >
+              Close
+            </button>
+          </div>
+          <div className="overflow-x-auto">
+            <table className="w-full text-left text-sm">
+              <thead className="bg-slate-50 text-xs uppercase tracking-wide text-slate-400">
+                <tr>
+                  <th className="px-3 py-2 font-medium">Enquiry</th>
+                  <th className="px-3 py-2 font-medium">Source &amp; UTM</th>
+                  <th className="px-3 py-2 font-medium">Stage</th>
+                  <th className="px-3 py-2 font-medium">Owner</th>
+                  <th className="px-3 py-2 font-medium">Next</th>
+                </tr>
+              </thead>
+              <tbody>
+                {loadingDrill ? (
+                  <tr>
+                    <td colSpan={5} className="px-3 py-6 text-center text-slate-400">
+                      Loading enquiries…
+                    </td>
+                  </tr>
+                ) : drillLeads.length === 0 ? (
+                  <tr>
+                    <td colSpan={5} className="px-3 py-6 text-center text-sm text-slate-500">
+                      No enquiries recorded for this trek page yet.
+                    </td>
+                  </tr>
+                ) : (
+                  drillLeads.map((lead) => {
+                    const step = nextStep(lead);
+                    return (
+                      <tr key={lead.id} className="border-t border-slate-100">
+                        <td className="px-3 py-2">
+                          <Link href={`/leads/${lead.id}`} className="font-medium text-slate-900 hover:text-sky-700">
+                            {lead.customerName}
+                          </Link>
+                          <div className="text-xs text-slate-400">
+                            {lead.destination || "No destination"} · {lead.mobileNumber}
+                          </div>
+                        </td>
+                        <td className="px-3 py-2 text-xs text-slate-600">
+                          <div>{SOURCE_LABEL[lead.source] || lead.source}</div>
+                          {(lead.utmCampaign || lead.landingPage) && (
+                            <div className="text-[11px] text-slate-400">
+                              {lead.utmCampaign || lead.landingPage}
+                            </div>
+                          )}
+                        </td>
+                        <td className="px-3 py-2 text-xs text-slate-700">
+                          {STAGE_LABEL[lead.status] || lead.status}
+                        </td>
+                        <td className="px-3 py-2 text-xs text-slate-600">{lead.ownerName || "Unassigned"}</td>
+                        <td className="px-3 py-2 text-xs">
+                          <Link href={step.href} className="font-medium text-sky-700 hover:underline">
+                            {step.label}
+                          </Link>
+                        </td>
+                      </tr>
+                    );
+                  })
+                )}
+              </tbody>
+            </table>
+          </div>
         </section>
       )}
     </div>
