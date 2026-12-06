@@ -31,6 +31,7 @@ public class Task extends CreatedUpdated {
         QUOTATION, PAYMENT_REMINDER, OPS, REVIEW, CUSTOM, CALLBACK
     }
     public enum Status { PENDING, COMPLETED, OVERDUE, CANCELLED }
+    public enum Priority { LOW, NORMAL, HIGH }
 
     @Id
     @GeneratedValue(strategy = GenerationType.UUID)
@@ -72,6 +73,29 @@ public class Task extends CreatedUpdated {
     @Column(columnDefinition = "text")
     private String notes;
 
+    /** Human title for manager-assigned work (null for automation tasks). */
+    @Column(length = 200)
+    private String title;
+
+    @Enumerated(EnumType.STRING)
+    @Column(nullable = false, length = 10)
+    private Priority priority = Priority.NORMAL;
+
+    /** Manager who assigned this task (null = created by automation). */
+    @Column(name = "created_by")
+    private UUID createdBy;
+
+    /** User who actually finished it (a manager may close on someone's behalf). */
+    @Column(name = "completed_by")
+    private UUID completedBy;
+
+    @Column(name = "completion_notes", columnDefinition = "text")
+    private String completionNotes;
+
+    /** Shared by every row of one "assign to whole team" action. */
+    @Column(name = "assignment_id")
+    private UUID assignmentId;
+
     protected Task() {}
 
     public Task(UUID leadId, UUID assigneeId, Type type, Instant dueAt, Instant slaDeadline) {
@@ -98,9 +122,27 @@ public class Task extends CreatedUpdated {
     public String getNotes() { return notes; }
     public void setNotes(String notes) { this.notes = notes; }
 
+    public String getTitle() { return title; }
+    public void setTitle(String title) { this.title = title; }
+    public Priority getPriority() { return priority; }
+    public void setPriority(Priority priority) { this.priority = priority == null ? Priority.NORMAL : priority; }
+    public UUID getCreatedBy() { return createdBy; }
+    public void setCreatedBy(UUID createdBy) { this.createdBy = createdBy; }
+    public UUID getCompletedBy() { return completedBy; }
+    public String getCompletionNotes() { return completionNotes; }
+    public UUID getAssignmentId() { return assignmentId; }
+    public void setAssignmentId(UUID assignmentId) { this.assignmentId = assignmentId; }
+
     public void complete(Instant at) {
         this.status = Status.COMPLETED;
         this.completedAt = at;
+    }
+
+    /** Complete and record who closed it plus the outcome note. */
+    public void complete(Instant at, UUID by, String outcomeNotes) {
+        complete(at);
+        this.completedBy = by;
+        this.completionNotes = outcomeNotes;
     }
     public void cancel() { this.status = Status.CANCELLED; }
     public void markOverdue(Instant at) {

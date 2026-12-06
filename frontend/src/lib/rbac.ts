@@ -76,7 +76,7 @@ export const NAV_SECTIONS: NavSection[] = [
     label: "Leads & Sales",
     items: [
       { href: "/leads", label: "Leads", roles: SALES_DESK, icon: "leads" },
-      { href: "/follow-ups", label: "Today's Follow-Ups", roles: SALES_DESK, icon: "tasks" },
+      { href: "/follow-ups", label: "Follow-Ups & Team Work", roles: SALES_DESK, icon: "tasks" },
       { href: "/deals", label: "Deals / Opportunities", roles: SALES_DESK, icon: "payments" },
       { href: "/activities", label: "Activities", roles: SALES_DESK, icon: "tasks" },
       { href: "/sales-tracking", label: "Sales Tracking", roles: SALES_DESK, icon: "analytics" },

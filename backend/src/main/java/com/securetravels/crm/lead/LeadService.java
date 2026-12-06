@@ -12,6 +12,7 @@ import com.securetravels.crm.common.exception.ConflictException;
 import com.securetravels.crm.common.exception.ForbiddenException;
 import com.securetravels.crm.common.exception.NotFoundException;
 import com.securetravels.crm.common.util.PhoneUtils;
+import com.securetravels.crm.common.util.XssSanitizer;
 import com.securetravels.crm.customer.Customer360;
 import com.securetravels.crm.customer.Customer360Repository;
 import com.securetravels.crm.lead.dto.LeadActivityResponse;
@@ -615,6 +616,7 @@ public class LeadService {
         leads.save(lead);
         auditService.record("LEAD", lead.getId(), AuditAction.UPDATE, "followUpCompleted",
                 toStr(previous), Instant.now().toString());
+        recordFollowUpNote(lead, request == null ? null : request.notes());
         return toResponse(lead);
     }
 
@@ -634,7 +636,18 @@ public class LeadService {
         leads.save(lead);
         auditService.record("LEAD", lead.getId(), AuditAction.UPDATE, "followUpAt",
                 toStr(previous), request.followUpAt().toString());
+        recordFollowUpNote(lead, request.notes());
         return toResponse(lead);
+    }
+
+    /**
+     * Keep the outcome / reason text in the audit trail so managers can read what
+     * was said even after the lead's single follow-up note is overwritten.
+     */
+    private void recordFollowUpNote(Lead lead, String notes) {
+        if (notes == null || notes.isBlank()) return;
+        auditService.record("LEAD", lead.getId(), AuditAction.UPDATE, "followUpNotes",
+                null, XssSanitizer.text(notes));
     }
 
     private UUID resolveFollowUpOwnerScope(UUID ownerId, UserPrincipal caller) {

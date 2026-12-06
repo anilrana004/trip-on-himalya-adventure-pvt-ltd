@@ -17,6 +17,18 @@ public record TaskResponse(
         Instant slaDeadline,
         Instant completedAt,
         Instant escalatedAt,
-        String notes
+        String notes,
+        String title,
+        Task.Priority priority,
+        UUID createdBy,
+        String createdByName,
+        UUID completedBy,
+        String completedByName,
+        String completionNotes,
+        UUID assignmentId,
+        /** Rows in the same "whole team" assignment (null for single-person tasks). */
+        Integer teamTotal,
+        /** Of those, how many are completed. */
+        Integer teamDone
 ) {
 }

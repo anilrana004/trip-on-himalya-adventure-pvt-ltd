@@ -448,6 +448,7 @@ public class FollowUpAutomation {
     }
 
     private String leadPath(UUID leadId) {
-        return "/leads/" + leadId;
+        // Manager-assigned tasks can exist without a lead — send those to the task desk.
+        return leadId == null ? "/follow-ups?tab=tasks" : "/leads/" + leadId;
     }
 }

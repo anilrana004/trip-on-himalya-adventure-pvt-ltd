@@ -168,7 +168,8 @@ function TasksView() {
                   <tr key={t.id} className="hover:bg-slate-50">
                     <td className="px-4 py-3">
                       <div className="font-medium text-slate-900">
-                        {TASK_TYPE_LABEL[t.type ?? ""] ?? t.type}
+                        {(t as { title?: string | null }).title?.trim() ||
+                          (TASK_TYPE_LABEL[t.type ?? ""] ?? t.type)}
                       </div>
                       {t.notes && (
                         <div className="mt-0.5 line-clamp-1 text-xs text-slate-400">{t.notes}</div>

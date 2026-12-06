@@ -773,6 +773,79 @@ export type TaskListParams = {
   status?: string;
 };
 
+/** Task row as the desk returns it (generated schema predates manager-assigned tasks). */
+export type TeamTask = Task & {
+  title?: string | null;
+  priority?: "LOW" | "NORMAL" | "HIGH" | null;
+  createdBy?: string | null;
+  createdByName?: string | null;
+  completedBy?: string | null;
+  completedByName?: string | null;
+  completionNotes?: string | null;
+  assignmentId?: string | null;
+  teamTotal?: number | null;
+  teamDone?: number | null;
+};
+
+export type TaskDeskParams = {
+  scope?: "open" | "done";
+  assigneeId?: string;
+  source?: "all" | "manager" | "system";
+  days?: number;
+  limit?: number;
+};
+
+export type TaskCreatePayload = {
+  title: string;
+  notes?: string;
+  dueAt: string;
+  priority?: "LOW" | "NORMAL" | "HIGH";
+  leadId?: string | null;
+  assigneeId?: string | null;
+  assignToTeam?: boolean;
+};
+
+export type TeamBoardRep = {
+  userId: string;
+  fullName: string;
+  openLeads: number;
+  followUpsOverdue: number;
+  followUpsToday: number;
+  followUpsUpcoming: number;
+  unscheduledLeads: number;
+  oldestOverdueAt?: string | null;
+  followUpsDone: number;
+  followUpsMoved: number;
+  callsLogged: number;
+  callsConnected: number;
+  tasksOpen: number;
+  tasksOverdue: number;
+  managerTasksOpen: number;
+  tasksDone: number;
+  lastActivityAt?: string | null;
+};
+
+export type TeamBoard = {
+  day: string;
+  generatedAt: string;
+  reps: TeamBoardRep[];
+  unassignedLeads: number;
+};
+
+export type WorkLedgerKind = "CALL" | "FOLLOWUP_DONE" | "FOLLOWUP_SET" | "TASK_DONE" | "TASK_ASSIGNED";
+
+export type WorkLedgerEntry = {
+  at: string;
+  actorId?: string | null;
+  actorName?: string | null;
+  kind: WorkLedgerKind;
+  leadId?: string | null;
+  leadName?: string | null;
+  detail?: string | null;
+  extra?: string | null;
+  notes?: string | null;
+};
+
 export type LeadPage = {
   content: Lead[];
   totalElements: number;
@@ -1550,8 +1623,24 @@ export const api = {
   getTasks: (params: TaskListParams = {}) =>
     request<Task[]>(`/api/tasks${qs({ ...params })}`),
 
-  completeTask: (id: string) =>
-    request<Task>(`/api/tasks/${id}/complete`, { method: "PATCH" }),
+  completeTask: (id: string, notes?: string) =>
+    request<Task>(`/api/tasks/${id}/complete`, {
+      method: "PATCH",
+      ...(notes?.trim() ? { body: JSON.stringify({ notes: notes.trim() }) } : {}),
+    }),
+
+  getTaskDesk: (params: TaskDeskParams = {}) =>
+    request<TeamTask[]>(`/api/tasks/desk${qs({ ...params })}`),
+
+  createTasks: (payload: TaskCreatePayload) =>
+    request<TeamTask[]>("/api/tasks", { method: "POST", body: JSON.stringify(payload) }),
+
+  cancelTask: (id: string) => request<TeamTask>(`/api/tasks/${id}/cancel`, { method: "PATCH" }),
+
+  getTeamBoard: (day?: string) => request<TeamBoard>(`/api/work/board${qs({ day })}`),
+
+  getWorkLedger: (params: { day?: string; days?: number; userId?: string; limit?: number } = {}) =>
+    request<WorkLedgerEntry[]>(`/api/work/ledger${qs({ ...params })}`),
 
   getIncidents: (status?: "OPEN" | "RESOLVED") =>
     request<FieldIncident[]>(`/api/incidents${qs({ status })}`),
