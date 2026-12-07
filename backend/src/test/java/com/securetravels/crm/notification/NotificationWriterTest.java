@@ -30,19 +30,20 @@ class NotificationWriterTest {
 
         assertThat(wrote).isFalse();
         verify(notifications, never()).save(any());
+        verify(notifications, never()).saveAndFlush(any());
     }
 
     @Test
     void saveOncePersistsWithDedupeKey() {
         UUID user = UUID.randomUUID();
         when(notifications.existsByUserIdAndDedupeKey(user, "lead-fu-due:x")).thenReturn(false);
-        when(notifications.save(any())).thenAnswer(inv -> inv.getArgument(0));
+        when(notifications.saveAndFlush(any())).thenAnswer(inv -> inv.getArgument(0));
 
         boolean wrote = writer.saveOnce(user, "Follow-up due: Asha", "body", "/leads?focus=1", "lead-fu-due:x");
 
         assertThat(wrote).isTrue();
         ArgumentCaptor<Notification> cap = ArgumentCaptor.forClass(Notification.class);
-        verify(notifications).save(cap.capture());
+        verify(notifications).saveAndFlush(cap.capture());
         assertThat(cap.getValue().getDedupeKey()).isEqualTo("lead-fu-due:x");
         assertThat(cap.getValue().getTitle()).contains("Follow-up due");
     }

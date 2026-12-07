@@ -324,7 +324,7 @@ export default function BookingsPage() {
                               <Link href={`/leads/${selected.leadId}`} className="text-slate-900 underline">
                                 Lead
                               </Link>
-                              <Link href="/deals" className="text-slate-900 underline">
+                              <Link href={`/deals?leadId=${selected.leadId}`} className="text-slate-900 underline">
                                 Deal
                               </Link>
                             </span>

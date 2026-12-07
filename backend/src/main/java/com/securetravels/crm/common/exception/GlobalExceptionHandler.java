@@ -4,12 +4,14 @@ import com.securetravels.crm.common.dto.ApiError;
 import jakarta.validation.ConstraintViolationException;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
 import org.springframework.http.converter.HttpMessageNotReadableException;
 import org.springframework.security.access.AccessDeniedException;
 import org.springframework.security.core.AuthenticationException;
 import org.springframework.security.authentication.BadCredentialsException;
+import org.springframework.web.HttpRequestMethodNotSupportedException;
 import org.springframework.web.bind.MethodArgumentNotValidException;
 import org.springframework.web.bind.MissingServletRequestParameterException;
 import org.springframework.web.method.annotation.MethodArgumentTypeMismatchException;
@@ -170,6 +172,21 @@ public class GlobalExceptionHandler {
     public ResponseEntity<ApiError> onNoSuchRoute(Exception ex) {
         return ResponseEntity.status(HttpStatus.NOT_FOUND).body(
                 new ApiError(HttpStatus.NOT_FOUND.value(), "NOT_FOUND", "No endpoint for this path"));
+    }
+
+    @ExceptionHandler(HttpRequestMethodNotSupportedException.class)
+    public ResponseEntity<ApiError> onMethodNotSupported(HttpRequestMethodNotSupportedException ex) {
+        return ResponseEntity.status(HttpStatus.METHOD_NOT_ALLOWED).body(
+                new ApiError(HttpStatus.METHOD_NOT_ALLOWED.value(), "METHOD_NOT_ALLOWED",
+                        "HTTP method " + ex.getMethod() + " is not supported on this endpoint"));
+    }
+
+    @ExceptionHandler(DataIntegrityViolationException.class)
+    public ResponseEntity<ApiError> onDataIntegrityViolation(DataIntegrityViolationException ex) {
+        log.warn("Data integrity violation: {}", ex.getMostSpecificCause().getMessage());
+        return ResponseEntity.status(HttpStatus.CONFLICT).body(
+                new ApiError(HttpStatus.CONFLICT.value(), "CONFLICT",
+                        "Record conflicts with an existing record or constraint"));
     }
 
     @ExceptionHandler(Exception.class)

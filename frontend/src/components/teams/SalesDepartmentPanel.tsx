@@ -10,6 +10,7 @@ import {
   type LeadHygieneOwner,
   type TeamUser,
 } from "@/lib/api";
+import { localYearMonth } from "@/lib/date";
 import { MemberWorkDesk } from "@/components/teams/MemberWorkDesk";
 import { initials } from "@/lib/leadUi";
 
@@ -18,7 +19,7 @@ function inr(n?: number | null) {
 }
 
 function currentMonth() {
-  return new Date().toISOString().slice(0, 7);
+  return localYearMonth();
 }
 
 function todayIso() {

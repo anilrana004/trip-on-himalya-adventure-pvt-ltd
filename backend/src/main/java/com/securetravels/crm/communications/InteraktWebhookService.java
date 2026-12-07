@@ -80,7 +80,7 @@ public class InteraktWebhookService {
     @Transactional
     public int handle(byte[] rawBody, String providedSignature) {
         String secret = props.getWhatsApp().getAppSecret();
-        if (!HmacSigner.matches(providedSignature, secret, rawBody)) {
+        if (!HmacSigner.verified(secret, providedSignature, rawBody)) {
             log.warn("[interakt] rejected webhook with invalid or missing signature");
             throw new WebhookSignatureException("Invalid Interakt webhook signature");
         }

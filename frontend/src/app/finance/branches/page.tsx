@@ -10,8 +10,15 @@ const LABELS: Record<string, string> = {
   "company.legal_name": "Legal name",
   "company.trade_name": "Trade name",
   "company.gstin": "GSTIN",
+  "company.state": "Registered state",
+  "company.state_code": "GST state code",
+  "company.bank_name": "Bank name",
+  "company.bank_account": "Bank account",
+  "company.bank_ifsc": "IFSC code",
   "company.support_email": "Support email",
   "company.support_phone": "Support phone",
+  "company.website": "Website",
+  "company.address": "Registered address",
   "company.timezone": "Timezone",
 };
 

@@ -39,6 +39,8 @@ public class BasecampService {
             Role.SALES, Role.OPS, Role.MANAGER, Role.ADMIN, Role.CEO, Role.FINANCE);
     private static final Set<String> ALLOWED_SETTINGS = Set.of(
             "company.legal_name", "company.trade_name", "company.gstin",
+            "company.state", "company.state_code",
+            "company.bank_name", "company.bank_account", "company.bank_ifsc",
             "company.support_email", "company.support_phone", "company.timezone",
             "company.address", "company.website");
 

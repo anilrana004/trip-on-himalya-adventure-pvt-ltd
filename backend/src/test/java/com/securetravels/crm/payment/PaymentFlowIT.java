@@ -297,6 +297,33 @@ class PaymentFlowIT extends BaseIT {
                 .andExpect(jsonPath("$.balanceAmount").value(0));
     }
 
+    @Test
+    void duplicateGatewayRefReturnsConflictNotServerError() throws Exception {
+        String manager = managerToken();
+        String ravi = salesToken("ravi", "ravi@securetravels.in");
+        String tripId = createTrip(manager, "Har Ki Dun Dup Ref");
+        String batchId = createBatch(manager, tripId, "2026-09-25", 20);
+        String bookingId = createBookingFromCustomer(ravi, tripId, batchId, 1, "9862000011");
+
+        String first = objectMapper.writeValueAsString(Map.of(
+                "bookingId", bookingId,
+                "amount", 5000,
+                "amountType", "ADVANCE",
+                "gatewayRef", "UPI-DUP-CHECK-1"));
+        mockMvc.perform(post("/api/payments")
+                        .header("Authorization", authHeader(ravi))
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(first))
+                .andExpect(status().isCreated());
+
+        mockMvc.perform(post("/api/payments")
+                        .header("Authorization", authHeader(ravi))
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(first))
+                .andExpect(status().isConflict())
+                .andExpect(jsonPath("$.code").value("CONFLICT"));
+    }
+
     // ------------------------------------------------------------------ helpers
 
     private String managerToken() throws Exception {

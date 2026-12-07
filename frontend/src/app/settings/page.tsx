@@ -10,11 +10,16 @@ const LABELS: Record<string, string> = {
   "company.legal_name": "Legal name",
   "company.trade_name": "Trade name",
   "company.gstin": "GSTIN",
+  "company.state": "GST state name",
+  "company.state_code": "GST state code (2-digit)",
   "company.support_email": "Support email",
   "company.support_phone": "Support phone",
   "company.timezone": "Timezone",
   "company.address": "Address",
   "company.website": "Website",
+  "company.bank_name": "Invoice bank name",
+  "company.bank_account": "Invoice bank account no.",
+  "company.bank_ifsc": "Invoice bank IFSC",
 };
 
 export default function SettingsPage() {

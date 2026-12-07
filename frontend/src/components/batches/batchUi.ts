@@ -1,4 +1,5 @@
 import type { Trip, UpcomingBatch } from "@/lib/api";
+import { localShiftedDateIso } from "@/lib/date";
 import { coverGradient, inferRegion } from "@/components/treks/trekUi";
 
 export type UiBatchStatus =
@@ -25,10 +26,8 @@ export function formatShort(iso?: string | null) {
 }
 
 export function addDays(iso: string, days: number) {
-  const d = parseDate(iso);
-  if (!d) return iso;
-  d.setDate(d.getDate() + days);
-  return d.toISOString().slice(0, 10);
+  if (!parseDate(iso)) return iso;
+  return localShiftedDateIso(iso.slice(0, 10), days);
 }
 
 export function daysUntil(iso: string, today = new Date()) {

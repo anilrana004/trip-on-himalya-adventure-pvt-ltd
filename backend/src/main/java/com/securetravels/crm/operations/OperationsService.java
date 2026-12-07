@@ -5,6 +5,7 @@ import com.securetravels.crm.booking.Booking;
 import com.securetravels.crm.booking.BookingRepository;
 import com.securetravels.crm.common.audit.AuditAction;
 import com.securetravels.crm.common.audit.AuditService;
+import com.securetravels.crm.common.config.AppProperties;
 import com.securetravels.crm.common.exception.BadRequestException;
 import com.securetravels.crm.common.exception.ForbiddenException;
 import com.securetravels.crm.common.exception.NotFoundException;
@@ -67,7 +68,7 @@ public class OperationsService {
 
     private static final Set<Role> WRITERS = EnumSet.of(Role.OPS, Role.MANAGER, Role.ADMIN, Role.CEO);
     private static final Set<Role> SEES_ALL = EnumSet.of(Role.OPS, Role.MANAGER, Role.ADMIN, Role.CEO);
-    private static final String APP_URL = "http://localhost:3000";
+    private final String appUrl;
 
     private static final DateTimeFormatter NOTE_STAMP = DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm");
 
@@ -89,7 +90,7 @@ public class OperationsService {
                              PaymentRepository payments, VendorRepository vendors, TripRepository trips,
                              Customer360Repository customers, LeadRepository leads, UserRepository users,
                              TaskRepository tasks, NotificationRepository notifications, EmailNotifier email,
-                             AuditService auditService, LegacyAutomationGate legacy) {
+                             AuditService auditService, LegacyAutomationGate legacy, AppProperties props) {
         this.handoffs = handoffs;
         this.bookings = bookings;
         this.payments = payments;
@@ -103,6 +104,8 @@ public class OperationsService {
         this.email = email;
         this.auditService = auditService;
         this.legacy = legacy;
+        String configured = props.getPublicUrl() == null ? "" : props.getPublicUrl().trim();
+        this.appUrl = configured.endsWith("/") ? configured.substring(0, configured.length() - 1) : configured;
     }
 
     // ------------------------------------------------------------------ booking hooks
@@ -318,7 +321,7 @@ public class OperationsService {
         for (User user : users.findAllByRoleOrderByCreatedAtAsc(Role.OPS)) {
             notifications.save(new Notification(user.getId(), Notification.Channel.IN_APP, title, body,
                     "/operations"));
-            email.send(user.getEmail(), title, body + " " + APP_URL + "/operations");
+            email.send(user.getEmail(), title, body + " " + appUrl + "/operations");
         }
     }
 
@@ -344,7 +347,7 @@ public class OperationsService {
                 + booking.getBookingRef() + " (" + customerName(booking.getCustomerId()) + ", "
                 + booking.getNumTravellers() + " pax, travel " + booking.getTravelDate() + ").";
         notifications.save(new Notification(lead.getId(), Notification.Channel.IN_APP, title, body, "/operations"));
-        email.send(lead.getEmail(), title, body + " " + APP_URL + "/operations");
+        email.send(lead.getEmail(), title, body + " " + appUrl + "/operations");
     }
 
     private String nextOpsRef() {

@@ -14,7 +14,7 @@ import {
   type UpcomingBatch,
 } from "@/lib/api";
 import { useAuth } from "@/lib/auth";
-import { canManageCatalogue } from "@/lib/rbac";
+import { ADMINS, canManageCatalogue, hasRole } from "@/lib/rbac";
 import { TripForm } from "@/components/trip/TripForm";
 import { BatchesPanel } from "@/components/trip/BatchesPanel";
 import { TreksShell } from "@/components/treks/TreksShell";
@@ -35,6 +35,7 @@ type TableTab = "all" | "active" | "draft" | "featured" | "seasonal" | "custom";
 export function TreksManagement() {
   const { user } = useAuth();
   const canManage = canManageCatalogue(user?.role);
+  const canAdmin = hasRole(user?.role, ADMINS);
 
   const [trips, setTrips] = useState<Trip[]>([]);
   const [batches, setBatches] = useState<UpcomingBatch[]>([]);
@@ -61,6 +62,11 @@ export function TreksManagement() {
   const [sort, setSort] = useState("updated");
   const [tableTab, setTableTab] = useState<TableTab>("all");
   const [selectedRows, setSelectedRows] = useState<Set<string>>(new Set());
+  const [showMoreMenu, setShowMoreMenu] = useState(false);
+  const [showImportModal, setShowImportModal] = useState(false);
+  const [importText, setImportText] = useState("");
+  const [importing, setImporting] = useState(false);
+  const [importNotice, setImportNotice] = useState<string | null>(null);
 
   useEffect(() => {
     setFeaturedIds(loadFeaturedIds());
@@ -230,6 +236,77 @@ export function TreksManagement() {
     setTableTab("all");
   }
 
+  function exportCatalogueCsv() {
+    const header = ["Name", "Slug", "Category", "Booking Type", "Difficulty", "Duration Days", "Base Cost", "Active", "Upcoming Batches"];
+    const esc = (v: unknown) => `"${String(v ?? "").replace(/"/g, '""')}"`;
+    const rows = filtered.map((t) => [
+      t.name,
+      t.slug,
+      t.category,
+      t.bookingType,
+      t.difficulty ?? "",
+      t.durationDays,
+      t.baseCost,
+      t.active ? "ACTIVE" : "DRAFT",
+      batchCountByTrip.get(t.id ?? "") ?? 0,
+    ]);
+    const csv = [header.map(esc).join(","), ...rows.map((r) => r.map(esc).join(","))].join("\n");
+    const blob = new Blob([csv], { type: "text/csv;charset=utf-8" });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement("a");
+    a.href = url;
+    a.download = "trip-catalogue.csv";
+    a.click();
+    URL.revokeObjectURL(url);
+    setShowMoreMenu(false);
+  }
+
+  async function runQuickImport() {
+    setError(null);
+    setImportNotice(null);
+    const lines = importText
+      .split(/\r?\n/)
+      .map((l) => l.trim())
+      .filter(Boolean);
+    if (lines.length === 0) {
+      setError("Paste at least one line: Name, Base Cost, Duration Days, Category, Booking Type");
+      return;
+    }
+    const payload = lines.slice(0, 40).map((line) => {
+      const [name, costStr, daysStr, cat, bType] = line.split(",").map((s) => s.trim());
+      const slug = (name || "trek")
+        .toLowerCase()
+        .replace(/[^a-z0-9]+/g, "-")
+        .replace(/^-|-$/g, "")
+        .slice(0, 80);
+      return {
+        name,
+        slug: `${slug}-${Math.random().toString(36).slice(2, 6)}`,
+        category: (["TREK", "PILGRIMAGE", "LEISURE", "CUSTOM"].includes((cat || "").toUpperCase())
+          ? (cat || "").toUpperCase()
+          : "TREK") as "TREK" | "PILGRIMAGE" | "LEISURE" | "CUSTOM",
+        bookingType: (["FIXED_BATCH", "CUSTOM_FIT"].includes((bType || "").toUpperCase())
+          ? (bType || "").toUpperCase()
+          : "FIXED_BATCH") as "FIXED_BATCH" | "CUSTOM_FIT",
+        difficulty: "MODERATE" as const,
+        baseCost: Number(costStr) > 0 ? Number(costStr) : 9999,
+        durationDays: Number(daysStr) > 0 ? Number(daysStr) : 5,
+      };
+    });
+    setImporting(true);
+    try {
+      const res = await api.importTripDrafts(payload);
+      setImportNotice(`Imported ${res.created} draft trek(s): ${res.names.join(", ")}`);
+      setImportText("");
+      setShowImportModal(false);
+      reload();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Import failed");
+    } finally {
+      setImporting(false);
+    }
+  }
+
   const cardTrips = filtered.slice(0, 8);
 
   return (
@@ -238,13 +315,16 @@ export function TreksManagement() {
       subtitle="Manage trek catalogue, packages, batches, pricing, media, SEO and reviews in one place"
       breadcrumb="Manage Treks"
       actions={
-        <div className="flex flex-wrap gap-2">
-          <button
-            type="button"
-            className="rounded-lg border border-slate-200 bg-white px-3 py-2 text-sm font-medium text-slate-700 hover:bg-slate-50"
-          >
-            Import Treks ▾
-          </button>
+        <div className="relative flex flex-wrap gap-2">
+          {canAdmin && (
+            <button
+              type="button"
+              onClick={() => setShowImportModal(true)}
+              className="rounded-lg border border-slate-200 bg-white px-3 py-2 text-sm font-medium text-slate-700 hover:bg-slate-50"
+            >
+              Import Treks
+            </button>
+          )}
           {canManage && (
             <button
               type="button"
@@ -257,15 +337,59 @@ export function TreksManagement() {
               + Add New Trek
             </button>
           )}
-          <button
-            type="button"
-            className="rounded-lg border border-slate-200 bg-white px-3 py-2 text-sm font-medium text-slate-700 hover:bg-slate-50"
-          >
-            More Actions ▾
-          </button>
+          <div className="relative">
+            <button
+              type="button"
+              onClick={() => setShowMoreMenu((v) => !v)}
+              className="rounded-lg border border-slate-200 bg-white px-3 py-2 text-sm font-medium text-slate-700 hover:bg-slate-50"
+            >
+              More Actions ▾
+            </button>
+            {showMoreMenu && (
+              <div className="absolute right-0 top-10 z-20 w-52 rounded-xl border border-slate-200 bg-white py-1.5 text-xs shadow-lg">
+                <Link
+                  href="/trips/inclusions"
+                  onClick={() => setShowMoreMenu(false)}
+                  className="block px-3 py-2 font-medium text-slate-700 hover:bg-slate-50"
+                >
+                  Inclusions &amp; Exclusions
+                </Link>
+                {canManage && (
+                  <Link
+                    href="/trips/pricing"
+                    onClick={() => setShowMoreMenu(false)}
+                    className="block px-3 py-2 font-medium text-slate-700 hover:bg-slate-50"
+                  >
+                    Pricing &amp; Discounts
+                  </Link>
+                )}
+                {canAdmin && (
+                  <Link
+                    href="/trips/bulk"
+                    onClick={() => setShowMoreMenu(false)}
+                    className="block px-3 py-2 font-medium text-slate-700 hover:bg-slate-50"
+                  >
+                    Clone &amp; Bulk Actions
+                  </Link>
+                )}
+                <button
+                  type="button"
+                  onClick={exportCatalogueCsv}
+                  className="block w-full px-3 py-2 text-left font-medium text-slate-700 hover:bg-slate-50"
+                >
+                  Export Catalogue CSV
+                </button>
+              </div>
+            )}
+          </div>
         </div>
       }
     >
+      {importNotice && (
+        <div className="mb-4 rounded-lg border border-emerald-200 bg-emerald-50 px-4 py-3 text-sm text-emerald-800">
+          {importNotice}
+        </div>
+      )}
       {error && (
         <div className="mb-4 rounded-lg border border-red-200 bg-red-50 px-4 py-3 text-sm text-red-700">
           {error}
@@ -277,38 +401,32 @@ export function TreksManagement() {
           {
             label: "Total Treks",
             value: String(trips.length),
-            delta: "+12%",
             hint: `Active: ${activeCount} | Draft: ${draftCount}`,
           },
           {
-            label: "Total Packages",
+            label: "Packages & Custom",
             value: String(packageCount),
-            delta: "+28%",
-            hint: "Group | Custom | Seasonal",
+            hint: `${trips.filter((t) => t.bookingType === "FIXED_BATCH").length} fixed batch · ${trips.filter((t) => t.bookingType === "CUSTOM_FIT").length} custom`,
           },
           {
             label: "Upcoming Batches",
             value: String(batches.length),
-            delta: "+32%",
-            hint: "Next 30 Days",
+            hint: "Scheduled open/active departures",
           },
           {
             label: "Total Bookings",
             value: bookings.length.toLocaleString("en-IN"),
-            delta: "+26%",
-            hint: `${inr(bookingRevenue)} Revenue`,
+            hint: `${inr(bookingRevenue)} Net Value`,
           },
           {
             label: "Avg. Rating",
             value: avgRating ? `${avgRating} ★` : "—",
-            delta: "",
             hint: publishedReviews.length === 0 ? "No published reviews" : `${publishedReviews.length} published`,
           },
           {
             label: "Featured Treks",
             value: String(featuredCount),
-            delta: "",
-            hint: "On Homepage",
+            hint: "Pinned in this browser",
           },
         ].map((k) => (
           <div key={k.label} className="rounded-2xl border border-slate-200 bg-white px-4 py-3 shadow-sm">
@@ -317,7 +435,6 @@ export function TreksManagement() {
             </div>
             <div className="mt-1 flex items-baseline gap-2">
               <span className="text-2xl font-semibold tabular-nums text-slate-900">{k.value}</span>
-              {k.delta && <span className="text-xs font-semibold text-emerald-600">{k.delta}</span>}
             </div>
             <div className="mt-0.5 text-xs text-slate-500">{k.hint}</div>
           </div>
@@ -799,6 +916,50 @@ export function TreksManagement() {
             setFormTrip(null);
           }}
         />
+      )}
+
+      {showImportModal && canAdmin && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/40 p-4">
+          <div className="w-full max-w-lg rounded-2xl bg-white p-6 shadow-xl">
+            <div className="mb-3 flex items-center justify-between">
+              <h2 className="text-lg font-semibold text-slate-900">Import Draft Treks (CSV lines)</h2>
+              <button
+                type="button"
+                onClick={() => setShowImportModal(false)}
+                className="text-slate-400 hover:text-slate-700"
+              >
+                ✕
+              </button>
+            </div>
+            <p className="mb-3 text-xs text-slate-500">
+              One trek per line: <code>Name, Base Cost, Duration Days, Category, Booking Type</code> (up to 40 drafts).
+            </p>
+            <textarea
+              rows={6}
+              value={importText}
+              onChange={(e) => setImportText(e.target.value)}
+              placeholder={"Kuari Pass Winter Trek, 9499, 6, TREK, FIXED_BATCH\nChopta Tungnath Custom, 7999, 3, CUSTOM, CUSTOM_FIT"}
+              className="w-full rounded-lg border border-slate-300 p-3 font-mono text-xs"
+            />
+            <div className="mt-4 flex justify-end gap-2">
+              <button
+                type="button"
+                onClick={() => setShowImportModal(false)}
+                className="rounded-lg border border-slate-200 px-3 py-2 text-xs font-semibold text-slate-600"
+              >
+                Cancel
+              </button>
+              <button
+                type="button"
+                disabled={importing}
+                onClick={runQuickImport}
+                className="rounded-lg bg-sky-600 px-4 py-2 text-xs font-semibold text-white hover:bg-sky-500 disabled:opacity-50"
+              >
+                {importing ? "Importing…" : "Import as Drafts"}
+              </button>
+            </div>
+          </div>
+        </div>
       )}
     </TreksShell>
   );

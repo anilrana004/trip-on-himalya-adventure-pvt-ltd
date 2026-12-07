@@ -98,10 +98,11 @@ class WebhookAutomationIT extends BaseIT {
         createUser("sales.ravi@securetravels.in", "Ravi", Role.SALES, "sales123");
         UUID meeraId = createUser("sales.meera@securetravels.in", "Meera", Role.SALES, "sales123");
 
-        mockMvc.perform(signed("Visitor One", "9812345678"))
+        mockMvc.perform(signed(body("Visitor One", "9812345678", "Kedarnath")))
                 .andExpect(status().isCreated());
 
-        mockMvc.perform(signed("Visitor Two", "9812345679"))
+        // Distinct destination bypasses 7-day same-trek stickiness and advances round-robin.
+        mockMvc.perform(signed(body("Visitor Two", "9812345679", "Hampta Pass")))
                 .andExpect(status().isCreated());
 
         List<Lead> leads = leadRepository.findAll().stream()
@@ -111,6 +112,21 @@ class WebhookAutomationIT extends BaseIT {
         Lead second = leads.get(1);
         assertThat(first.getOwnerId()).isNotEqualTo(meeraId);
         assertThat(second.getOwnerId()).isEqualTo(meeraId);
+    }
+
+    @Test
+    void sameDestinationWithinWindowSticksToSameOwner() throws Exception {
+        UUID raviId = createUser("sales.ravi@securetravels.in", "Ravi", Role.SALES, "sales123");
+        createUser("sales.meera@securetravels.in", "Meera", Role.SALES, "sales123");
+
+        mockMvc.perform(signed(body("Sticky One", "9812345680", "Kedarnath")))
+                .andExpect(status().isCreated());
+        mockMvc.perform(signed(body("Sticky Two", "9812345681", "Kedarnath")))
+                .andExpect(status().isCreated());
+
+        List<Lead> leads = leadRepository.findAll();
+        assertThat(leads).hasSize(2)
+                .allSatisfy(l -> assertThat(l.getOwnerId()).isEqualTo(raviId));
     }
 
     @Test
@@ -222,10 +238,14 @@ class WebhookAutomationIT extends BaseIT {
     }
 
     private Map<String, Object> body(String name, String mobile) {
+        return body(name, mobile, "Kedarnath");
+    }
+
+    private Map<String, Object> body(String name, String mobile, String destination) {
         Map<String, Object> map = new LinkedHashMap<>();
         map.put("customer_name", name);
         map.put("mobile_number", mobile);
-        map.put("destination", "Kedarnath");
+        map.put("destination", destination);
         map.put("num_persons", 2);
         map.put("message", "Website lead via webhook");
         map.put("consent_given", true);

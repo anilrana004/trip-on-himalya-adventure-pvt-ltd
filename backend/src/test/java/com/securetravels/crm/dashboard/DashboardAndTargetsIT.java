@@ -17,6 +17,7 @@ import java.math.BigDecimal;
 import java.time.Instant;
 import java.time.LocalDate;
 import java.time.YearMonth;
+import java.time.temporal.ChronoUnit;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
@@ -46,7 +47,9 @@ class DashboardAndTargetsIT extends BaseIT {
 
         UUID raviId = userRepository.findByEmailIgnoreCase("ravi@securetravels.in").orElseThrow().getId();
         seedLead(raviId, Lead.Status.NEW, null);
-        seedLead(raviId, Lead.Status.INTERESTED, LocalDate.now().minusDays(1));
+        Lead interestedLead = seedLead(raviId, Lead.Status.INTERESTED, LocalDate.now().minusDays(1));
+        taskRepository.save(new Task(interestedLead.getId(), raviId, Task.Type.FOLLOW_UP_1D,
+                Instant.now().minus(2, ChronoUnit.HOURS), null));
         seedLead(raviId, Lead.Status.QUOTATION_SENT, null);
         seedLead(raviId, Lead.Status.BOOKING_CONFIRMED, null);
         seedLead(raviId, Lead.Status.LOST, null);
@@ -232,7 +235,7 @@ class DashboardAndTargetsIT extends BaseIT {
 
     // ------------------------------------------------------------------ helpers
 
-    private void seedLead(UUID ownerId, Lead.Status status, LocalDate followUp) {
+    private Lead seedLead(UUID ownerId, Lead.Status status, LocalDate followUp) {
         Lead l = new Lead();
         l.setCustomerName("P " + UUID.randomUUID());
         l.setMobileNumber("98620" + (1000 + (int) (Math.random() * 9000)));
@@ -243,7 +246,7 @@ class DashboardAndTargetsIT extends BaseIT {
         l.setFollowUpDate(followUp);
         l.setConsentGiven(true);
         l.setCreatedBy(ownerId);
-        leadRepository.save(l);
+        return leadRepository.save(l);
     }
 
     private String putTarget(String token, UUID userId, int bookings, BigDecimal revenue, String month)

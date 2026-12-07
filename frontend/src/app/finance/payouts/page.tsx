@@ -3,6 +3,7 @@
 import { FormEvent, useCallback, useEffect, useState } from "react";
 import { api, type FinancePayout, type FinancePayoutCreatePayload, type Trip } from "@/lib/api";
 import { FINANCE_PORTAL, canWriteFinance } from "@/lib/rbac";
+import { localDateIso } from "@/lib/date";
 import { useAuth } from "@/lib/auth";
 import { Protected } from "@/components/Protected";
 import { FinanceShell, KpiCard, inr } from "@/components/finance/FinanceShell";
@@ -20,7 +21,7 @@ function PayoutsView() {
     vendorName: "",
     category: "GUIDE",
     amount: 0,
-    payoutDate: new Date().toISOString().slice(0, 10),
+    payoutDate: localDateIso(),
     paymentMethod: "BANK_TRANSFER",
     status: "SCHEDULED",
   });

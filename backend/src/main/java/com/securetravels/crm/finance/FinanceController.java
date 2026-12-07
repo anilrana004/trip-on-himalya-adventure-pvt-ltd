@@ -1,5 +1,6 @@
 package com.securetravels.crm.finance;
 
+import com.securetravels.crm.common.exception.BadRequestException;
 import com.securetravels.crm.common.security.CurrentUser;
 import com.securetravels.crm.finance.dto.FinanceAgingResponse;
 import com.securetravels.crm.finance.dto.FinanceBudgetRequest;
@@ -149,9 +150,11 @@ public class FinanceController {
     @PostMapping(value = "/invoices/{id}/status", produces = MediaType.APPLICATION_JSON_VALUE)
     @PreAuthorize("hasAnyRole('FINANCE', 'ADMIN', 'CEO')")
     public FinanceInvoiceResponse invoiceStatus(@PathVariable UUID id,
-                                                @RequestBody Map<String, String> body,
+                                                @RequestBody(required = false) Map<String, String> body,
                                                 @CurrentUser UserPrincipal caller) {
-        return extended.updateInvoiceStatus(id, FinanceInvoice.Status.valueOf(body.get("status")), caller);
+        FinanceInvoice.Status status = parseEnum(FinanceInvoice.Status.class,
+                body == null ? null : body.get("status"), "status");
+        return extended.updateInvoiceStatus(id, status, caller);
     }
 
     @Operation(summary = "Queue GST invoice for WhatsApp automation delivery",
@@ -179,9 +182,11 @@ public class FinanceController {
     @PostMapping(value = "/payouts/{id}/status", produces = MediaType.APPLICATION_JSON_VALUE)
     @PreAuthorize("hasAnyRole('FINANCE', 'ADMIN', 'CEO')")
     public FinancePayoutResponse payoutStatus(@PathVariable UUID id,
-                                              @RequestBody Map<String, String> body,
+                                              @RequestBody(required = false) Map<String, String> body,
                                               @CurrentUser UserPrincipal caller) {
-        return extended.updatePayoutStatus(id, FinanceVendorPayout.Status.valueOf(body.get("status")), caller);
+        FinanceVendorPayout.Status status = parseEnum(FinanceVendorPayout.Status.class,
+                body == null ? null : body.get("status"), "status");
+        return extended.updatePayoutStatus(id, status, caller);
     }
 
     @GetMapping(value = "/budgets", produces = MediaType.APPLICATION_JSON_VALUE)
@@ -196,5 +201,16 @@ public class FinanceController {
     public FinanceBudgetResponse upsertBudget(@Valid @RequestBody FinanceBudgetRequest request,
                                               @CurrentUser UserPrincipal caller) {
         return extended.upsertBudget(request, caller);
+    }
+
+    private static <E extends Enum<E>> E parseEnum(Class<E> enumType, String raw, String field) {
+        if (raw == null || raw.isBlank()) {
+            throw new BadRequestException("Field '" + field + "' is required");
+        }
+        try {
+            return Enum.valueOf(enumType, raw.trim().toUpperCase(java.util.Locale.ROOT));
+        } catch (IllegalArgumentException ex) {
+            throw new BadRequestException("Invalid " + field + ": " + raw);
+        }
     }
 }

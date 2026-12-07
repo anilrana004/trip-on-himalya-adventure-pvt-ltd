@@ -3,17 +3,13 @@
 import { useCallback, useEffect, useState } from "react";
 import { api, type FinanceTax } from "@/lib/api";
 import { FINANCE_PORTAL } from "@/lib/rbac";
+import { localDateIso, localMonthStartIso } from "@/lib/date";
 import { Protected } from "@/components/Protected";
 import { FinanceShell, HBar, KpiCard, Panel, inr } from "@/components/finance/FinanceShell";
 
-function monthStart() {
-  const d = new Date();
-  return new Date(d.getFullYear(), d.getMonth(), 1).toISOString().slice(0, 10);
-}
-
 function TaxView() {
-  const [from, setFrom] = useState(monthStart());
-  const [to, setTo] = useState(new Date().toISOString().slice(0, 10));
+  const [from, setFrom] = useState(localMonthStartIso());
+  const [to, setTo] = useState(localDateIso());
   const [data, setData] = useState<FinanceTax | null>(null);
   const [error, setError] = useState<string | null>(null);
 

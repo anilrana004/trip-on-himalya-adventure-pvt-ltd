@@ -3,6 +3,7 @@
 import { FormEvent, useCallback, useEffect, useState } from "react";
 import { api } from "@/lib/api";
 import { HR_ROLES, MANAGERS, hasRole } from "@/lib/rbac";
+import { localDateIso } from "@/lib/date";
 import { useAuth } from "@/lib/auth";
 import { AdminPage } from "@/components/AdminPage";
 
@@ -14,8 +15,8 @@ export default function LeavePage() {
   const [error, setError] = useState<string | null>(null);
   const [form, setForm] = useState({
     leaveType: "CASUAL",
-    fromDate: new Date().toISOString().slice(0, 10),
-    toDate: new Date().toISOString().slice(0, 10),
+    fromDate: localDateIso(),
+    toDate: localDateIso(),
     reason: "",
   });
 

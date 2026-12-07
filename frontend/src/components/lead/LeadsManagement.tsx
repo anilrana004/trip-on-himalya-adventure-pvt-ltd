@@ -242,6 +242,17 @@ export function LeadsManagement() {
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const [selected, setSelected] = useState<Set<string>>(new Set());
   const [showFilters, setShowFilters] = useState(false);
+  const [showColumns, setShowColumns] = useState(false);
+  const [visibleCols, setVisibleCols] = useState({
+    source: true,
+    trek: true,
+    travel: true,
+    stage: true,
+    score: true,
+    owner: true,
+    activity: true,
+    followUp: true,
+  });
   const [heatFilter, setHeatFilter] = useState("");
   const [statusFilter, setStatusFilter] = useState("");
   const [ownerFilter, setOwnerFilter] = useState("");
@@ -819,7 +830,7 @@ export function LeadsManagement() {
                   </button>
                 ))}
               </div>
-              <div className="mb-2 flex flex-wrap items-center gap-2">
+              <div className="relative mb-2 flex flex-wrap items-center gap-2">
                 <input
                   value={tableSearch}
                   onChange={(e) => {
@@ -830,14 +841,53 @@ export function LeadsManagement() {
                   className="min-w-[10rem] flex-1 rounded-lg border border-slate-200 px-3 py-1.5 text-xs lg:flex-none"
                 />
                 <button
+                  type="button"
                   onClick={() => setShowFilters((v) => !v)}
-                  className="rounded-lg border border-slate-200 px-3 py-1.5 text-xs font-semibold text-slate-600"
+                  className={`rounded-lg border px-3 py-1.5 text-xs font-semibold ${
+                    showFilters ? "border-sky-300 bg-sky-50 text-sky-700" : "border-slate-200 text-slate-600"
+                  }`}
                 >
                   Filters
                 </button>
-                <button className="rounded-lg border border-slate-200 px-3 py-1.5 text-xs font-semibold text-slate-600" title="Column picker coming soon">
+                <button
+                  type="button"
+                  onClick={() => setShowColumns((v) => !v)}
+                  className={`rounded-lg border px-3 py-1.5 text-xs font-semibold ${
+                    showColumns ? "border-sky-300 bg-sky-50 text-sky-700" : "border-slate-200 text-slate-600"
+                  }`}
+                >
                   Columns
                 </button>
+                {showColumns && (
+                  <div className="absolute right-0 top-9 z-20 w-48 rounded-xl border border-slate-200 bg-white p-2 shadow-lg">
+                    {(
+                      [
+                        ["source", "Source"],
+                        ["trek", "Trek interest"],
+                        ["travel", "Travel Date & Batch"],
+                        ["stage", "Stage"],
+                        ["score", "Score"],
+                        ["owner", "Assigned to"],
+                        ["activity", "Last activity"],
+                        ["followUp", "Next follow up"],
+                      ] as const
+                    ).map(([key, label]) => (
+                      <label
+                        key={key}
+                        className="flex cursor-pointer items-center gap-2 rounded px-2 py-1 text-xs text-slate-700 hover:bg-slate-50"
+                      >
+                        <input
+                          type="checkbox"
+                          checked={visibleCols[key]}
+                          onChange={() =>
+                            setVisibleCols((prev) => ({ ...prev, [key]: !prev[key] }))
+                          }
+                        />
+                        {label}
+                      </label>
+                    ))}
+                  </div>
+                )}
               </div>
             </div>
 
@@ -1097,48 +1147,41 @@ export function LeadsManagement() {
             </div>
 
             <div className="hidden overflow-x-auto md:block">
-              <table className="w-full min-w-[1160px] table-fixed border-collapse text-left text-sm">
-                <colgroup>
-                  <col className="w-10" />
-                  <col className="w-[15%]" />
-                  <col className="w-[9%]" />
-                  <col className="w-[13%]" />
-                  <col className="w-[12%]" />
-                  <col className="w-[10%]" />
-                  <col className="w-[6%]" />
-                  <col className="w-[11%]" />
-                  <col className="w-[9%]" />
-                  <col className="w-[9%]" />
-                  <col className="w-[165px]" />
-                </colgroup>
+              <table className="w-full min-w-[920px] border-collapse text-left text-sm">
                 <thead className="bg-slate-50 text-[11px] uppercase tracking-wide text-slate-400">
                   <tr>
-                    <th className="px-3 py-3">
+                    <th className="w-10 px-3 py-3">
                       <input type="checkbox" checked={visibleLeads.length > 0 && selected.size === visibleLeads.length} onChange={toggleAll} />
                     </th>
                     <th className="px-3 py-3 whitespace-nowrap">Name</th>
-                    <th className="px-3 py-3 whitespace-nowrap">Source</th>
-                    <th className="px-3 py-3 whitespace-nowrap">Trek interest</th>
-                    <th className="px-3 py-3 whitespace-nowrap">Travel Date &amp; Batch</th>
-                    <th className="px-3 py-3 whitespace-nowrap">Stage</th>
-                    <th className="px-3 py-3 whitespace-nowrap">Score</th>
-                    <th className="px-3 py-3 whitespace-nowrap">Assigned to</th>
-                    <th className="px-3 py-3 whitespace-nowrap">Last activity</th>
-                    <th className="px-3 py-3 whitespace-nowrap">Next follow up</th>
-                    <th className="px-3 py-3 whitespace-nowrap">Actions</th>
+                    {visibleCols.source && <th className="px-3 py-3 whitespace-nowrap">Source</th>}
+                    {visibleCols.trek && <th className="px-3 py-3 whitespace-nowrap">Trek interest</th>}
+                    {visibleCols.travel && <th className="px-3 py-3 whitespace-nowrap">Travel Date &amp; Batch</th>}
+                    {visibleCols.stage && <th className="px-3 py-3 whitespace-nowrap">Stage</th>}
+                    {visibleCols.score && <th className="px-3 py-3 whitespace-nowrap">Score</th>}
+                    {visibleCols.owner && <th className="px-3 py-3 whitespace-nowrap">Assigned to</th>}
+                    {visibleCols.activity && <th className="px-3 py-3 whitespace-nowrap">Last activity</th>}
+                    {visibleCols.followUp && <th className="px-3 py-3 whitespace-nowrap">Next follow up</th>}
+                    <th className="w-[165px] px-3 py-3 whitespace-nowrap">Actions</th>
                   </tr>
                 </thead>
                 <tbody>
                   {loading && (
                     <tr>
-                      <td colSpan={11} className="px-4 py-10 text-center text-slate-400">
+                      <td
+                        colSpan={3 + Object.values(visibleCols).filter(Boolean).length}
+                        className="px-4 py-10 text-center text-slate-400"
+                      >
                         Loading leads…
                       </td>
                     </tr>
                   )}
                   {!loading && visibleLeads.length === 0 && (
                     <tr>
-                      <td colSpan={11} className="px-4 py-10 text-center text-slate-400">
+                      <td
+                        colSpan={3 + Object.values(visibleCols).filter(Boolean).length}
+                        className="px-4 py-10 text-center text-slate-400"
+                      >
                         No leads in this view
                       </td>
                     </tr>
@@ -1172,78 +1215,94 @@ export function LeadsManagement() {
                             </div>
                           </div>
                         </td>
-                        <td className="px-3 py-3 align-middle text-slate-600">
-                          <span className="line-clamp-2">{SOURCE_LABEL[lead.source ?? ""] ?? lead.source}</span>
-                        </td>
-                        <td className="px-3 py-3 align-middle text-slate-700">
-                          <span className="line-clamp-2">{trip?.name || lead.destination || "—"}</span>
-                          <span className="text-[11px] text-slate-400">{lead.numPersons ?? 1} pax</span>
-                        </td>
-                        <td className="px-3 py-3 align-middle text-xs">
-                          {lead.activeBookingRef ? (
-                            <span className="inline-flex rounded-full bg-emerald-50 px-2 py-0.5 text-[11px] font-semibold text-emerald-700">
-                              {lead.activeBookingRef} · {lead.activeBookingStatus}
-                            </span>
-                          ) : lead.preferredBatchDate ? (
-                            <div>
-                              <span className="inline-flex rounded-full bg-sky-50 px-2 py-0.5 text-[11px] font-semibold text-sky-700">
-                                Batch {lead.preferredBatchDate}
+                        {visibleCols.source && (
+                          <td className="px-3 py-3 align-middle text-slate-600">
+                            <span className="line-clamp-2">{SOURCE_LABEL[lead.source ?? ""] ?? lead.source}</span>
+                          </td>
+                        )}
+                        {visibleCols.trek && (
+                          <td className="px-3 py-3 align-middle text-slate-700">
+                            <span className="line-clamp-2">{trip?.name || lead.destination || "—"}</span>
+                            <span className="text-[11px] text-slate-400">{lead.numPersons ?? 1} pax</span>
+                          </td>
+                        )}
+                        {visibleCols.travel && (
+                          <td className="px-3 py-3 align-middle text-xs">
+                            {lead.activeBookingRef ? (
+                              <span className="inline-flex rounded-full bg-emerald-50 px-2 py-0.5 text-[11px] font-semibold text-emerald-700">
+                                {lead.activeBookingRef} · {lead.activeBookingStatus}
                               </span>
+                            ) : lead.preferredBatchDate ? (
+                              <div>
+                                <span className="inline-flex rounded-full bg-sky-50 px-2 py-0.5 text-[11px] font-semibold text-sky-700">
+                                  Batch {lead.preferredBatchDate}
+                                </span>
+                              </div>
+                            ) : lead.travelDate ? (
+                              <div>
+                                <div className="font-medium text-slate-800">{lead.travelDate}</div>
+                                <div className="text-[10px] text-amber-700">Ready · needs batch</div>
+                              </div>
+                            ) : (
+                              <span className="text-slate-400">No date set</span>
+                            )}
+                          </td>
+                        )}
+                        {visibleCols.stage && (
+                          <td className="px-3 py-3 align-middle">
+                            <span className={`inline-flex rounded-full px-2 py-0.5 text-[11px] font-semibold whitespace-nowrap ${STAGE_STYLE[status]}`}>
+                              {STAGE_LABEL[status] ?? status}
+                            </span>
+                          </td>
+                        )}
+                        {visibleCols.score && (
+                          <td className="px-3 py-3 align-middle">
+                            <span className={`inline-flex rounded-full px-2 py-0.5 text-[11px] font-bold ${scoreStyle(score)}`}>
+                              {score}
+                            </span>
+                          </td>
+                        )}
+                        {visibleCols.owner && (
+                          <td className="px-3 py-3 align-middle">
+                            <div className="flex min-w-0 items-center gap-2">
+                              <div className="flex h-6 w-6 shrink-0 items-center justify-center rounded-full bg-slate-200 text-[10px] font-bold text-slate-700">
+                                {initials(lead.ownerName)}
+                              </div>
+                              <span className="truncate text-slate-700">{lead.ownerName || "Unassigned"}</span>
                             </div>
-                          ) : lead.travelDate ? (
-                            <div>
-                              <div className="font-medium text-slate-800">{lead.travelDate}</div>
-                              <div className="text-[10px] text-amber-700">Ready · needs batch</div>
-                            </div>
-                          ) : (
-                            <span className="text-slate-400">No date set</span>
-                          )}
-                        </td>
-                        <td className="px-3 py-3 align-middle">
-                          <span className={`inline-flex rounded-full px-2 py-0.5 text-[11px] font-semibold whitespace-nowrap ${STAGE_STYLE[status]}`}>
-                            {STAGE_LABEL[status] ?? status}
-                          </span>
-                        </td>
-                        <td className="px-3 py-3 align-middle">
-                          <span className={`inline-flex rounded-full px-2 py-0.5 text-[11px] font-bold ${scoreStyle(score)}`}>
-                            {score}
-                          </span>
-                        </td>
-                        <td className="px-3 py-3 align-middle">
-                          <div className="flex min-w-0 items-center gap-2">
-                            <div className="flex h-6 w-6 shrink-0 items-center justify-center rounded-full bg-slate-200 text-[10px] font-bold text-slate-700">
-                              {initials(lead.ownerName)}
-                            </div>
-                            <span className="truncate text-slate-700">{lead.ownerName || "Unassigned"}</span>
-                          </div>
-                        </td>
-                        <td className="px-3 py-3 align-middle text-xs text-slate-500">
-                          <div className="whitespace-nowrap">{relativeTime(lead.lastContactedAt || lead.updatedAt)}</div>
-                          <div className="text-slate-400">{lead.lastContactedAt ? "Contacted" : "Updated"}</div>
-                        </td>
-                        <td className="px-3 py-3 align-middle text-xs text-slate-600">
-                          {(() => {
-                            if (status === "LOST" || status === "BOOKING_CONFIRMED") {
-                              return <span className="text-slate-400">Closed</span>;
-                            }
-                            const fu = followUpState(lead);
-                            if (fu.kind === "none") return <span className="font-medium text-amber-700">None set</span>;
-                            return (
-                              <>
-                                <div
-                                  className={`font-medium whitespace-nowrap ${
-                                    fu.kind === "overdue" ? "text-rose-700" : fu.kind === "today" ? "text-amber-700" : ""
-                                  }`}
-                                >
-                                  {formatWhen(fu.at)}
-                                </div>
-                                <div className="text-slate-400">
-                                  {fu.kind === "overdue" ? fu.label : fu.kind === "today" ? "Due today" : "Scheduled"}
-                                </div>
-                              </>
-                            );
-                          })()}
-                        </td>
+                          </td>
+                        )}
+                        {visibleCols.activity && (
+                          <td className="px-3 py-3 align-middle text-xs text-slate-500">
+                            <div className="whitespace-nowrap">{relativeTime(lead.lastContactedAt || lead.updatedAt)}</div>
+                            <div className="text-slate-400">{lead.lastContactedAt ? "Contacted" : "Updated"}</div>
+                          </td>
+                        )}
+                        {visibleCols.followUp && (
+                          <td className="px-3 py-3 align-middle text-xs text-slate-600">
+                            {(() => {
+                              if (status === "LOST" || status === "BOOKING_CONFIRMED") {
+                                return <span className="text-slate-400">Closed</span>;
+                              }
+                              const fu = followUpState(lead);
+                              if (fu.kind === "none") return <span className="font-medium text-amber-700">None set</span>;
+                              return (
+                                <>
+                                  <div
+                                    className={`font-medium whitespace-nowrap ${
+                                      fu.kind === "overdue" ? "text-rose-700" : fu.kind === "today" ? "text-amber-700" : ""
+                                    }`}
+                                  >
+                                    {formatWhen(fu.at)}
+                                  </div>
+                                  <div className="text-slate-400">
+                                    {fu.kind === "overdue" ? fu.label : fu.kind === "today" ? "Due today" : "Scheduled"}
+                                  </div>
+                                </>
+                              );
+                            })()}
+                          </td>
+                        )}
                         <td className="px-3 py-3 align-middle" onClick={(e) => e.stopPropagation()}>
                           <div className="flex flex-wrap gap-1">
                             {status !== "LOST" && status !== "BOOKING_CONFIRMED" && (

@@ -40,6 +40,8 @@ public class TeamUserService {
     private static final Set<Role> MANAGER_ASSIGNABLE =
             EnumSet.of(Role.SALES, Role.OPS, Role.TRANSPORT, Role.VENDOR);
     private static final Set<Role> PARTNERS = EnumSet.of(Role.TRANSPORT, Role.VENDOR);
+    private static final Set<Role> LINE_MANAGERS = EnumSet.of(Role.MANAGER, Role.ADMIN, Role.CEO);
+    private static final int MAX_REPORTING_DEPTH = 16;
 
     private final UserRepository users;
     private final VendorRepository vendors;
@@ -62,7 +64,8 @@ public class TeamUserService {
                 .filter(u -> activeFilter == null || u.isActive() == activeFilter)
                 .toList();
         Map<UUID, Vendor> vendorById = vendorNames(rows);
-        return rows.stream().map(u -> toResponse(u, vendorById)).toList();
+        Map<UUID, String> userNamesById = managerNames(rows);
+        return rows.stream().map(u -> toResponse(u, vendorById, userNamesById)).toList();
     }
 
     @Transactional
@@ -82,7 +85,10 @@ public class TeamUserService {
                 request.role(),
                 normalizePhone(request.phone()));
         bindVendor(user, request.role(), request.vendorId(), null);
-        return toResponse(users.save(user), null);
+        if (request.reportsTo() != null) {
+            user.setReportsTo(validateReportsTo(null, request.reportsTo()));
+        }
+        return toResponse(users.save(user), null, null);
     }
 
     @Transactional
@@ -126,7 +132,20 @@ public class TeamUserService {
         if (request.password() != null && !request.password().isBlank()) {
             user.setPasswordHash(passwordEncoder.encode(request.password()));
         }
-        return toResponse(users.save(user), null);
+        if (Boolean.TRUE.equals(request.clearReportsTo())) {
+            UUID prev = user.getReportsTo();
+            if (prev != null) {
+                user.setReportsTo(null);
+                auditService.record("User", user.getId(), AuditAction.UPDATE, "reportsTo", prev.toString(), null);
+            }
+        } else if (request.reportsTo() != null && !request.reportsTo().equals(user.getReportsTo())) {
+            UUID prev = user.getReportsTo();
+            UUID nextManager = validateReportsTo(user.getId(), request.reportsTo());
+            user.setReportsTo(nextManager);
+            auditService.record("User", user.getId(), AuditAction.UPDATE, "reportsTo",
+                    prev == null ? null : prev.toString(), nextManager.toString());
+        }
+        return toResponse(users.save(user), null, null);
     }
 
     /**
@@ -215,15 +234,62 @@ public class TeamUserService {
         return byId;
     }
 
-    private TeamUserResponse toResponse(User user, Map<UUID, Vendor> known) {
+    private Map<UUID, String> managerNames(List<User> rows) {
+        List<UUID> ids = rows.stream().map(User::getReportsTo).filter(id -> id != null).distinct().toList();
+        Map<UUID, String> byId = new HashMap<>();
+        if (!ids.isEmpty()) {
+            users.findAllById(ids).forEach(m -> byId.put(m.getId(), m.getFullName()));
+        }
+        return byId;
+    }
+
+    private UUID validateReportsTo(UUID employeeId, UUID reportsTo) {
+        if (employeeId != null && reportsTo.equals(employeeId)) {
+            throw new BadRequestException("A person cannot report to themselves");
+        }
+        User manager = users.findById(reportsTo)
+                .orElseThrow(() -> new NotFoundException("Manager not found: " + reportsTo));
+        if (!manager.isActive()) {
+            throw new BadRequestException("The selected manager is inactive");
+        }
+        if (!LINE_MANAGERS.contains(manager.getRole())) {
+            throw new BadRequestException("Reports-to must be a manager, admin, or CEO");
+        }
+        if (employeeId != null) {
+            UUID cursor = manager.getId();
+            for (int depth = 0; depth < MAX_REPORTING_DEPTH; depth++) {
+                if (cursor.equals(employeeId)) {
+                    throw new BadRequestException("That assignment would make a reporting cycle");
+                }
+                User current = users.findById(cursor).orElse(null);
+                if (current == null || current.getReportsTo() == null) {
+                    return reportsTo;
+                }
+                cursor = current.getReportsTo();
+            }
+            throw new BadRequestException("The reporting line is too deep to check");
+        }
+        return reportsTo;
+    }
+
+    private TeamUserResponse toResponse(User user, Map<UUID, Vendor> knownVendors, Map<UUID, String> knownManagers) {
         Vendor vendor = null;
         if (user.getVendorId() != null) {
-            vendor = known != null ? known.get(user.getVendorId()) : vendors.findById(user.getVendorId()).orElse(null);
+            vendor = knownVendors != null
+                    ? knownVendors.get(user.getVendorId())
+                    : vendors.findById(user.getVendorId()).orElse(null);
+        }
+        String reportsToName = null;
+        if (user.getReportsTo() != null) {
+            reportsToName = knownManagers != null
+                    ? knownManagers.get(user.getReportsTo())
+                    : users.findById(user.getReportsTo()).map(User::getFullName).orElse(null);
         }
         return TeamUserResponse.from(
                 user,
                 vendor == null ? null : vendor.getName(),
-                vendor == null ? null : vendor.getCategory().name());
+                vendor == null ? null : vendor.getCategory().name(),
+                reportsToName);
     }
 
     /** Strip spaces / +91 / leading 0 → canonical 10-digit mobile, or null if blank. */

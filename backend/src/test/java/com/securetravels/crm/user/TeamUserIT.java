@@ -98,4 +98,40 @@ class TeamUserIT extends BaseIT {
         mockMvc.perform(delete("/api/users/" + salesId).header("Authorization", authHeader(token)))
                 .andExpect(status().isForbidden());
     }
+
+    @Test
+    void adminSetsAndClearsReportsToAndBlocksSelfCycle() throws Exception {
+        createUser("admin@toh.in", "Admin", Role.ADMIN, "admin12345");
+        UUID mgrId = createUser("mgr@toh.in", "Team Lead", Role.MANAGER, "manager123");
+        String token = login("admin@toh.in", "admin12345");
+
+        String created = mockMvc.perform(post("/api/users")
+                        .header("Authorization", authHeader(token))
+                        .contentType("application/json")
+                        .content(objectMapper.writeValueAsString(Map.of(
+                                "email", "rep@toh.in",
+                                "fullName", "Rep One",
+                                "role", "SALES",
+                                "password", "password1",
+                                "reportsTo", mgrId.toString()))))
+                .andExpect(status().isCreated())
+                .andExpect(jsonPath("$.reportsTo").value(mgrId.toString()))
+                .andExpect(jsonPath("$.reportsToName").value("Team Lead"))
+                .andReturn().getResponse().getContentAsString();
+        String repId = objectMapper.readTree(created).get("id").asText();
+
+        mockMvc.perform(patch("/api/users/" + repId)
+                        .header("Authorization", authHeader(token))
+                        .contentType("application/json")
+                        .content(objectMapper.writeValueAsString(Map.of("reportsTo", repId))))
+                .andExpect(status().isBadRequest());
+
+        mockMvc.perform(patch("/api/users/" + repId)
+                        .header("Authorization", authHeader(token))
+                        .contentType("application/json")
+                        .content(objectMapper.writeValueAsString(Map.of("clearReportsTo", true))))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.reportsTo").doesNotExist())
+                .andExpect(jsonPath("$.reportsToName").doesNotExist());
+    }
 }

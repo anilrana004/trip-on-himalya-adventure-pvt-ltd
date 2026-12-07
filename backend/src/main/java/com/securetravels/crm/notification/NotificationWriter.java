@@ -4,6 +4,7 @@ import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.stereotype.Component;
+import org.springframework.transaction.annotation.Propagation;
 import org.springframework.transaction.annotation.Transactional;
 
 import java.util.UUID;
@@ -20,14 +21,14 @@ public class NotificationWriter {
         this.notifications = notifications;
     }
 
-    @Transactional
+    @Transactional(propagation = Propagation.REQUIRES_NEW)
     public boolean saveOnce(UUID userId, String title, String body, String link, String dedupeKey) {
         if (userId == null) return false;
         if (dedupeKey != null && notifications.existsByUserIdAndDedupeKey(userId, dedupeKey)) {
             return false;
         }
         try {
-            notifications.save(new Notification(userId, Notification.Channel.IN_APP,
+            notifications.saveAndFlush(new Notification(userId, Notification.Channel.IN_APP,
                     title, body, link, dedupeKey));
             return true;
         } catch (DataIntegrityViolationException ex) {

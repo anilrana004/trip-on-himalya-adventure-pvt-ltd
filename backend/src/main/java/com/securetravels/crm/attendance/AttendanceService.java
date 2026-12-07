@@ -79,14 +79,25 @@ public class AttendanceService {
             throw new ForbiddenException("You can only record attendance for yourself or a direct report");
         }
 
+        Instant provisionalNow = clock.instant();
+        LocalDate provisionalCalendar = LocalDate.ofInstant(provisionalNow, AttendanceClock.ZONE);
+        ShiftWindow yesterday = catalog.shiftFor(targetId, provisionalCalendar.minusDays(1)).orElse(null);
+        LocalDate workDate = ShiftWorkDate.resolve(provisionalNow, yesterday);
+        days.lockDay(targetId, workDate);
+
         Instant serverNow = clock.instant();
         LocalDate calendar = LocalDate.ofInstant(serverNow, AttendanceClock.ZONE);
-        ShiftWindow yesterday = catalog.shiftFor(targetId, calendar.minusDays(1)).orElse(null);
-        LocalDate workDate = ShiftWorkDate.resolve(serverNow, yesterday);
+        if (!calendar.equals(provisionalCalendar)) {
+            yesterday = catalog.shiftFor(targetId, calendar.minusDays(1)).orElse(null);
+        }
+        LocalDate resolvedDate = ShiftWorkDate.resolve(serverNow, yesterday);
+        if (!resolvedDate.equals(workDate)) {
+            workDate = resolvedDate;
+            days.lockDay(targetId, workDate);
+        }
         if (catalog.monthLocked(workDate)) {
             throw new ConflictException("That month is locked");
         }
-        days.lockDay(targetId, workDate);
 
         if (request.clientEventId() != null) {
             var existing = events.findByClientEventId(request.clientEventId());

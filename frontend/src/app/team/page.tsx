@@ -79,6 +79,14 @@ function TeamView() {
     if (showCreate || editing) loadVendors();
   }, [showCreate, editing, loadVendors]);
 
+  const managerOptions = useMemo(
+    () =>
+      rows.filter(
+        (u) => u.active && (u.role === "MANAGER" || u.role === "ADMIN" || u.role === "CEO"),
+      ),
+    [rows],
+  );
+
   const counts = useMemo(() => {
     const byRole: Record<string, number> = {};
     for (const r of rows) byRole[r.role] = (byRole[r.role] ?? 0) + 1;
@@ -166,6 +174,7 @@ function TeamView() {
                   <th className="px-4 py-3">Email</th>
                   <th className="px-4 py-3">Phone</th>
                   <th className="px-4 py-3">Role</th>
+                  <th className="px-4 py-3">Reports to</th>
                   <th className="px-4 py-3">Linked partner</th>
                   <th className="px-4 py-3">Status</th>
                   <th className="px-4 py-3" />
@@ -191,6 +200,7 @@ function TeamView() {
                           {u.role}
                         </span>
                       </td>
+                      <td className="px-4 py-3 text-slate-600">{u.reportsToName || "—"}</td>
                       <td className="px-4 py-3 text-slate-600">
                         {u.vendorName ? `${u.vendorName}${u.vendorCategory ? ` · ${u.vendorCategory}` : ""}` : "—"}
                       </td>
@@ -228,6 +238,7 @@ function TeamView() {
             title="Add team user"
             roles={canAssign}
             vendors={vendors}
+            managers={managerOptions}
             onClose={() => setShowCreate(false)}
             onSubmit={async (payload) => {
               await api.createTeamUser(payload as TeamUserCreatePayload);
@@ -249,6 +260,7 @@ function TeamView() {
                   : canAssign
             }
             vendors={vendors}
+            managers={managerOptions.filter((m) => m.id !== editing.id)}
             initial={editing}
             isSelf={editing.id === user?.id}
             canDelete={
@@ -265,6 +277,11 @@ function TeamView() {
                 phone: payload.phone || null,
                 active: payload.active,
                 vendorId: payload.vendorId ?? null,
+                ...(payload.reportsTo
+                  ? { reportsTo: payload.reportsTo }
+                  : editing.reportsTo
+                    ? { clearReportsTo: true }
+                    : {}),
               };
               if (payload.password) update.password = payload.password;
               await api.updateTeamUser(editing.id, update);
@@ -305,6 +322,7 @@ type FormState = {
   vendorId: string;
   partnerMode: PartnerMode;
   partnerCategory: string;
+  reportsTo: string;
 };
 
 function defaultPartnerCategory(role: Role) {
@@ -319,6 +337,7 @@ function UserForm({
   title,
   roles,
   vendors,
+  managers,
   initial,
   isSelf,
   canDelete,
@@ -329,6 +348,7 @@ function UserForm({
   title: string;
   roles: Role[];
   vendors: Guide[];
+  managers: TeamUser[];
   initial?: TeamUser;
   isSelf?: boolean;
   canDelete?: boolean;
@@ -347,6 +367,7 @@ function UserForm({
     vendorId: initial?.vendorId ?? "",
     partnerMode: initial?.vendorId ? "existing" : "new",
     partnerCategory: defaultPartnerCategory(initialRole),
+    reportsTo: initial?.reportsTo ?? "",
   });
   const [busy, setBusy] = useState(false);
   const [deleting, setDeleting] = useState(false);
@@ -403,6 +424,7 @@ function UserForm({
         password: form.password,
         active: form.active,
         vendorId,
+        reportsTo: PARTNER_ROLES.has(form.role) ? null : (form.reportsTo || null),
       });
     } catch (err) {
       setError(formatApiError(err, "Save failed"));
@@ -483,6 +505,24 @@ function UserForm({
             ))}
           </select>
         </label>
+
+        {!PARTNER_ROLES.has(form.role) && (
+          <label className="mt-3 block text-sm font-medium text-slate-700">
+            Reports to (manager)
+            <select
+              value={form.reportsTo}
+              onChange={(e) => setForm({ ...form, reportsTo: e.target.value })}
+              className="mt-1 block w-full appearance-auto rounded-md border border-slate-300 bg-white px-3 py-2.5 text-sm"
+            >
+              <option value="">No direct manager</option>
+              {managers.map((m) => (
+                <option key={m.id} value={m.id}>
+                  {m.fullName} ({m.role})
+                </option>
+              ))}
+            </select>
+          </label>
+        )}
 
         {PARTNER_ROLES.has(form.role) && (
           <div className="mt-3 space-y-2">

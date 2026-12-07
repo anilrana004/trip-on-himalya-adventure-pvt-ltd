@@ -31,7 +31,11 @@ public final class HmacSigner {
     public static String computeHex(String secret, byte[] payload) {
         try {
             Mac mac = Mac.getInstance("HmacSHA256");
-            mac.init(new SecretKeySpec(secret.getBytes(StandardCharsets.UTF_8), "HmacSHA256"));
+            byte[] rawKey = secret == null ? new byte[0] : secret.getBytes(StandardCharsets.UTF_8);
+            // Java 25 rejects an empty byte[] in SecretKeySpec; RFC 2104 defines an
+            // empty key as a zero-filled block (64 bytes for SHA-256).
+            byte[] keyBytes = rawKey.length == 0 ? new byte[64] : rawKey;
+            mac.init(new SecretKeySpec(keyBytes, "HmacSHA256"));
             return toHex(mac.doFinal(payload));
         } catch (Exception ex) {
             throw new IllegalStateException("HMAC-SHA256 not available", ex);
@@ -44,6 +48,7 @@ public final class HmacSigner {
     }
 
     public static boolean matches(String provided, String secret, byte[] payload) {
+        if (secret == null || secret.isBlank()) return false;
         if (provided == null || provided.isBlank()) return false;
         byte[] expected = sign(secret, payload).getBytes(StandardCharsets.UTF_8);
         return MessageDigest.isEqual(expected, provided.getBytes(StandardCharsets.UTF_8));

@@ -57,12 +57,15 @@ class WhatsAppCommunicationIT extends BaseIT {
 
         mockMvc.perform(get("/api/whatsapp/templates").header("Authorization", authHeader(token)))
                 .andExpect(status().isOk())
-                // V12 seeded nine Module 4 templates; V14 added OPTOUT_CONFIRMED.
-                .andExpect(jsonPath("$.length()").value(10))
+                // V12 (9) + V14 (OPTOUT_CONFIRMED) + V46 (LEAD_FOLLOW_UP) + V58 (INVOICE_TAX_BILL) = 12.
+                .andExpect(jsonPath("$.length()").value(12))
                 // The Interakt dashboard code name is what an operator must create.
                 .andExpect(jsonPath("$[?(@.code=='BOOKING_CONFIRMED')].interaktName")
                         .value("securetravels_booking_confirmed"))
-                .andExpect(jsonPath("$[?(@.code=='BOOKING_CONFIRMED')].expectedParams").value(4));
+                .andExpect(jsonPath("$[?(@.code=='BOOKING_CONFIRMED')].expectedParams").value(4))
+                .andExpect(jsonPath("$[?(@.code=='INVOICE_TAX_BILL')].interaktName")
+                        .value("securetravels_gst_invoice"))
+                .andExpect(jsonPath("$[?(@.code=='INVOICE_TAX_BILL')].expectedParams").value(4));
     }
 
     // ------------------------------------------------------------------ send

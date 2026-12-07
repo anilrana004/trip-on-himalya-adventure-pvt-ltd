@@ -3,6 +3,7 @@
 import { FormEvent, useCallback, useEffect, useState } from "react";
 import { api, type FinanceBudget } from "@/lib/api";
 import { FINANCE_PORTAL, canWriteFinance } from "@/lib/rbac";
+import { localYearMonth } from "@/lib/date";
 import { useAuth } from "@/lib/auth";
 import { Protected } from "@/components/Protected";
 import { FinanceShell, KpiCard, Panel, inr } from "@/components/finance/FinanceShell";
@@ -12,7 +13,7 @@ const CATS = ["GUIDE_FEES", "TRANSPORT", "HOTEL", "PERMITS", "FOOD", "GEAR", "MA
 function BudgetsView() {
   const { user } = useAuth();
   const canWrite = canWriteFinance(user?.role);
-  const [month, setMonth] = useState(new Date().toISOString().slice(0, 7));
+  const [month, setMonth] = useState(localYearMonth());
   const [data, setData] = useState<FinanceBudget | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [category, setCategory] = useState("GUIDE_FEES");

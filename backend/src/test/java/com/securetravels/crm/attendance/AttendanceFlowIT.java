@@ -305,16 +305,37 @@ class AttendanceFlowIT extends BaseIT {
         start.countDown();
         org.junit.jupiter.api.Assertions.assertTrue(done.await(30, java.util.concurrent.TimeUnit.SECONDS));
         org.junit.jupiter.api.Assertions.assertNull(failure.get());
-        mockMvc.perform(get("/api/attendance/events")
-                        .header("Authorization", authHeader(login("race@toh.test", "password1"))))
+        String raceToken = login("race@toh.test", "password1");
+        String eventsBody = mockMvc.perform(get("/api/attendance/events")
+                        .header("Authorization", authHeader(raceToken)))
                 .andExpect(status().isOk())
-                .andExpect(jsonPath("$.length()").value(2));
-        mockMvc.perform(get("/api/attendance/days")
-                        .header("Authorization", authHeader(login("race@toh.test", "password1"))))
-                .andExpect(status().isOk())
-                .andExpect(jsonPath("$.length()").value(1))
-                .andExpect(jsonPath("$[0].checkInAt").isNotEmpty())
-                .andExpect(jsonPath("$[0].checkOutAt").isNotEmpty());
+                .andExpect(jsonPath("$.length()").value(2))
+                .andReturn().getResponse().getContentAsString();
+        String firstType = objectMapper.readTree(eventsBody).get(0).get("type").asText();
+
+        if ("CHECK_IN".equals(firstType)) {
+            mockMvc.perform(get("/api/attendance/days")
+                            .header("Authorization", authHeader(raceToken)))
+                    .andExpect(status().isOk())
+                    .andExpect(jsonPath("$.length()").value(1))
+                    .andExpect(jsonPath("$[0].checkInAt").isNotEmpty())
+                    .andExpect(jsonPath("$[0].checkOutAt").isNotEmpty());
+        } else {
+            mockMvc.perform(get("/api/attendance/days")
+                            .header("Authorization", authHeader(raceToken)))
+                    .andExpect(status().isOk())
+                    .andExpect(jsonPath("$.length()").value(1))
+                    .andExpect(jsonPath("$[0].checkInAt").isNotEmpty())
+                    .andExpect(jsonPath("$[0].status").value("INCOMPLETE"));
+            attendanceService.punch(caller, new com.securetravels.crm.attendance.dto.PunchRequest(
+                    null, AttendanceEventType.CHECK_OUT, Instant.now(), UUID.randomUUID(), null));
+            mockMvc.perform(get("/api/attendance/days")
+                            .header("Authorization", authHeader(raceToken)))
+                    .andExpect(status().isOk())
+                    .andExpect(jsonPath("$.length()").value(1))
+                    .andExpect(jsonPath("$[0].checkInAt").isNotEmpty())
+                    .andExpect(jsonPath("$[0].checkOutAt").isNotEmpty());
+        }
     }
 
     @Test

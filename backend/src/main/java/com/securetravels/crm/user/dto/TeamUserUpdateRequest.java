@@ -22,6 +22,13 @@ public record TeamUserUpdateRequest(
         @Size(min = 8, max = 72, message = "password must be 8–72 characters")
         String password,
 
-        UUID vendorId
+        UUID vendorId,
+
+        UUID reportsTo,
+
+        Boolean clearReportsTo
 ) {
+    public TeamUserUpdateRequest(String fullName, Role role, String phone, Boolean active, String password, UUID vendorId) {
+        this(fullName, role, phone, active, password, vendorId, null, null);
+    }
 }

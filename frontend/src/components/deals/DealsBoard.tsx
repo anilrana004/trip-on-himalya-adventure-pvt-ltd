@@ -17,6 +17,7 @@ import {
 } from "@dnd-kit/core";
 import {
   api,
+  ApiClientError,
   formatApiError,
   type Booking,
   type Lead,
@@ -25,6 +26,7 @@ import {
   type SalesUser,
   type Trip,
 } from "@/lib/api";
+import { localDateIso } from "@/lib/date";
 import { alignLeadWithDeal, leadStatusForStage } from "@/lib/dealSync";
 import { useAuth } from "@/lib/auth";
 import { canWriteLeads } from "@/lib/rbac";
@@ -424,20 +426,29 @@ export function DealsBoard() {
                 await api.closeOpportunity(selected.id, { outcome: "LOST", note });
                 await refresh("Deal and lead marked lost.");
               } else {
+                let confirmedAutoClosed = false;
                 if (makeBooking && selectedLead?.id && selectedLead.tripId && !selectedBooking) {
                   await alignLeadWithDeal(selectedLead, "QUOTATION_SENT", { note: "Quotation before booking" });
                   const booking = await api.createBooking({
                     leadId: selectedLead.id,
                     tripId: selectedLead.tripId,
-                    travelDate: selectedLead.travelDate,
+                    batchId: selectedLead.preferredBatchId || undefined,
+                    travelDate: selectedLead.preferredBatchId ? undefined : selectedLead.travelDate,
                     numTravellers: selectedLead.numPersons,
                     notes: note || "Booked from the deal",
                   });
                   if (booking.id) {
                     await api.updateBookingStatus(booking.id, { status: "CONFIRMED" });
+                    confirmedAutoClosed = true;
                   }
                 }
-                await api.closeOpportunity(selected.id, { outcome: "WON", note });
+                try {
+                  await api.closeOpportunity(selected.id, { outcome: "WON", note });
+                } catch (closeErr) {
+                  if (!(confirmedAutoClosed && closeErr instanceof ApiClientError && closeErr.status === 409)) {
+                    throw closeErr;
+                  }
+                }
                 await refresh(makeBooking ? "Deal won and booking confirmed." : "Deal marked won.");
               }
               setSelectedId(null);
@@ -484,7 +495,7 @@ function CreateDeal({
         : stages[0]?.key ?? "QUALIFIED";
   const [stageKey, setStageKey] = useState(preferredStage);
   const [value, setValue] = useState(String(lead?.budget ?? ""));
-  const [date, setDate] = useState(lead?.travelDate || new Date().toISOString().slice(0, 10));
+  const [date, setDate] = useState(lead?.travelDate || localDateIso());
 
   useEffect(() => {
     setValue(lead?.budget != null ? String(lead.budget) : "");

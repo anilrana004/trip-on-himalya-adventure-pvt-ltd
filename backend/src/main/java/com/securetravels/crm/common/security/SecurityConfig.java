@@ -18,6 +18,7 @@ import org.springframework.security.crypto.bcrypt.BCryptPasswordEncoder;
 import org.springframework.security.crypto.password.PasswordEncoder;
 import org.springframework.security.web.SecurityFilterChain;
 import org.springframework.security.web.header.writers.ReferrerPolicyHeaderWriter;
+import org.springframework.security.authentication.AnonymousAuthenticationToken;
 import org.springframework.security.authorization.AuthorizationDecision;
 import org.springframework.security.core.Authentication;
 import org.springframework.security.web.authentication.UsernamePasswordAuthenticationFilter;
@@ -125,7 +126,9 @@ public class SecurityConfig {
                         ).authenticated()
                         .anyRequest().access((authentication, context) -> {
                             Authentication current = authentication.get();
-                            if (current == null || !current.isAuthenticated()) {
+                            if (current == null
+                                    || current instanceof AnonymousAuthenticationToken
+                                    || !current.isAuthenticated()) {
                                 return new AuthorizationDecision(false);
                             }
                             boolean partner = current.getAuthorities().stream().anyMatch(authority ->

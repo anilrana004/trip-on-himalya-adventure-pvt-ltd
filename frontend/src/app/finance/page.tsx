@@ -13,6 +13,7 @@ import {
   type FinanceTax,
 } from "@/lib/api";
 import { FINANCE_PORTAL } from "@/lib/rbac";
+import { localDateIso, localMonthStartIso } from "@/lib/date";
 import { Protected } from "@/components/Protected";
 import {
   ActionCard,
@@ -27,14 +28,7 @@ import {
   inr,
 } from "@/components/finance/FinanceShell";
 
-function monthStart() {
-  const d = new Date();
-  return new Date(d.getFullYear(), d.getMonth(), 1).toISOString().slice(0, 10);
-}
-
-function today() {
-  return new Date().toISOString().slice(0, 10);
-}
+const DIRECT_EXPENSE_CATS = new Set(["GUIDE_FEES", "TRANSPORT", "HOTEL", "PERMITS", "FOOD", "GEAR"]);
 
 function monthLabel(iso: string) {
   try {
@@ -54,8 +48,8 @@ function deltaPct(curr: number, prev: number) {
 }
 
 function FinanceOverviewView() {
-  const [from, setFrom] = useState(monthStart());
-  const [to, setTo] = useState(today());
+  const [from, setFrom] = useState(localMonthStartIso());
+  const [to, setTo] = useState(localDateIso());
   const [overview, setOverview] = useState<FinanceOverview | null>(null);
   const [pnl, setPnl] = useState<FinancePnL | null>(null);
   const [cashflow, setCashflow] = useState<FinanceCashflow | null>(null);
@@ -104,7 +98,7 @@ function FinanceOverviewView() {
 
   const revenue = Number(pnl?.revenue ?? overview?.collectedRevenue ?? 0);
   const totalExpenses = Number(pnl?.expenses ?? overview?.totalExpenses ?? 0);
-  const grossProfit = Number(pnl?.grossProfit ?? revenue - totalExpenses * 0.55);
+  const grossProfit = Number(pnl?.grossProfit ?? revenue - totalExpenses);
   const netProfit = Number(overview?.netPosition ?? revenue - totalExpenses);
   const bookingsRevenue = Number(overview?.collectedRevenue ?? revenue);
   const grossMargin = revenue > 0 ? (grossProfit / revenue) * 100 : 0;
@@ -120,14 +114,7 @@ function FinanceOverviewView() {
   const incomeSlices = useMemo(() => {
     const trips = overview?.revenueByTrip ?? [];
     if (trips.length === 0) {
-      return [
-        { name: "Trek Bookings", amount: bookingsRevenue * 0.68 },
-        { name: "Custom Packages", amount: bookingsRevenue * 0.12 },
-        { name: "Hotel Bookings", amount: bookingsRevenue * 0.07 },
-        { name: "Transport Services", amount: bookingsRevenue * 0.05 },
-        { name: "Equipment Rental", amount: bookingsRevenue * 0.04 },
-        { name: "Other Income", amount: bookingsRevenue * 0.04 },
-      ].filter((x) => x.amount > 0);
+      return bookingsRevenue > 0 ? [{ name: "Bookings revenue", amount: bookingsRevenue }] : [];
     }
     return trips.slice(0, 6).map((t) => ({ name: t.name, amount: Number(t.amount) }));
   }, [overview, bookingsRevenue]);
@@ -162,13 +149,17 @@ function FinanceOverviewView() {
     return out;
   }, [cashflow, series]);
 
-  const cogs = Math.round(revenue * 0.35);
-  const operatingExpenses = Math.max(0, totalExpenses - cogs * 0.2);
-  const operatingProfit = revenue - cogs - operatingExpenses;
-  const taxEst = Number(tax?.netGstPayable ?? Math.max(0, operatingProfit * 0.08));
-  const pnlNet = operatingProfit - taxEst;
+  const expLines = pnl?.expenseLines ?? overview?.expensesByCategory ?? [];
+  const directTripCosts = expLines
+    .filter((l) => DIRECT_EXPENSE_CATS.has(String(l.name).toUpperCase()))
+    .reduce((s, l) => s + Number(l.amount), 0);
+  const operatingExpenses = Math.max(0, totalExpenses - directTripCosts);
+  const directGrossProfit = revenue - directTripCosts;
+  const operatingProfit = directGrossProfit - operatingExpenses;
+  const netGstPayable = Number(tax?.netGstPayable ?? 0);
+  const pnlNet = operatingProfit - netGstPayable;
 
-  const pendingPayouts = payouts.filter((p) => /PENDING|APPROVED|DUE/i.test(p.status));
+  const pendingPayouts = payouts.filter((p) => /^(SCHEDULED|HOLD)$/i.test(p.status));
   const pendingPayoutAmt = pendingPayouts.reduce((s, p) => s + Number(p.amount), 0);
   const overdueExpenses = expenses.filter((e) => /OVERDUE|PENDING/i.test(e.status));
   const overdueExpAmt = overdueExpenses.reduce((s, e) => s + Number(e.amount), 0);
@@ -436,12 +427,12 @@ function FinanceOverviewView() {
                 <tbody className="divide-y divide-slate-100">
                   {[
                     ["Total Revenue", revenue, "font-semibold text-slate-900"],
-                    ["COGS (est.)", cogs, "text-slate-600"],
-                    ["Gross Profit", revenue - cogs, "font-semibold text-emerald-700"],
+                    ["Direct Trip Costs", directTripCosts, "text-slate-600"],
+                    ["Gross Profit (after trip costs)", directGrossProfit, "font-semibold text-emerald-700"],
                     ["Operating Expenses", operatingExpenses, "text-slate-600"],
                     ["Operating Profit", operatingProfit, "font-semibold text-slate-800"],
-                    ["Tax (Estimated)", taxEst, "text-slate-600"],
-                    ["Net Profit", pnlNet, "font-semibold text-sky-700"],
+                    ["Net GST Payable", netGstPayable, "text-slate-600"],
+                    ["Net Surplus (after GST)", pnlNet, "font-semibold text-sky-700"],
                   ].map(([label, amount, cls]) => (
                     <tr key={String(label)}>
                       <td className={`py-2.5 ${cls}`}>{label as string}</td>
@@ -479,7 +470,7 @@ function FinanceOverviewView() {
             <ActionCard
               title="Pending Customer Payments"
               amount={inr(overview.outstandingReceivables)}
-              meta={`${overview.overduePaymentCount || overview.paymentsByStatus.length} invoices`}
+              meta={`${overview.overduePaymentCount} overdue · ${overview.paymentsByStatus.reduce((s, x) => s + x.count, 0)} lines`}
               href="/finance/payments"
               cta="View"
               tone="warn"
@@ -487,15 +478,15 @@ function FinanceOverviewView() {
             <ActionCard
               title="Pending Vendor Payouts"
               amount={inr(pendingPayoutAmt)}
-              meta={`${pendingPayouts.length} bills`}
+              meta={`${pendingPayouts.length} scheduled / on hold`}
               href="/finance/payouts"
               cta="View"
               tone="info"
             />
             <ActionCard
-              title="Overdue Expenses"
-              amount={inr(overdueExpAmt || overview.overdueAmount)}
-              meta={`${overdueExpenses.length || overview.overduePaymentCount} bills`}
+              title="Overdue / Pending Bills"
+              amount={inr(overdueExpAmt)}
+              meta={`${overdueExpenses.length} open bills`}
               href="/finance/expenses"
               cta="View"
               tone="bad"
@@ -503,26 +494,23 @@ function FinanceOverviewView() {
             <ActionCard
               title="GST Payable"
               amount={inr(tax?.netGstPayable ?? 0)}
-              meta={`Due by ${monthLabel(to)} · ${tax?.gstRatePct ?? 18}% GST`}
+              meta={`Net payable · ${tax?.gstRatePct ?? 5}% GST`}
               href="/finance/tax"
-              cta="File Now"
+              cta="Open GST"
               tone="warn"
             />
             <ActionCard
-              title="TDS Payable"
-              amount={inr(Math.round((tax?.taxableRevenue ?? 0) * 0.01))}
-              meta="Estimated 1% on taxable"
+              title="Output GST (Period)"
+              amount={inr(tax?.outputGst ?? 0)}
+              meta={`Input credit ${inr(tax?.estimatedInputCredit ?? 0)}`}
               href="/finance/tax"
               cta="View"
               tone="neutral"
             />
             <ActionCard
-              title="Next Payroll"
-              amount={inr(
-                expenseSlices.find((s) => /SALAR/i.test(s.name))?.amount ??
-                  Math.round(totalExpenses * 0.28),
-              )}
-              meta="Process from Payroll & HR"
+              title="Salaries Logged"
+              amount={inr(expenseSlices.find((s) => /SALAR/i.test(s.name))?.amount ?? 0)}
+              meta="Process from Teams Salary"
               href="/finance/payroll"
               cta="Process"
               tone="good"

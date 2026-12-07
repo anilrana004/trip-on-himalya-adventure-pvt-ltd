@@ -35,7 +35,6 @@ export function TrekEditPanel({
   const [description, setDescription] = useState(
     (trip.itinerary ?? "").split("\n")[0]?.slice(0, 180) || `${trip.name} — Himalayan adventure`,
   );
-  const [region, setRegion] = useState(inferRegion(trip.name));
   const [category, setCategory] = useState(trip.category ?? "TREK");
   const [difficulty, setDifficulty] = useState(trip.difficulty ?? "MODERATE");
   const [durationDays, setDurationDays] = useState(String(trip.durationDays ?? 5));
@@ -48,7 +47,6 @@ export function TrekEditPanel({
     setDescription(
       (trip.itinerary ?? "").split("\n")[0]?.slice(0, 180) || `${trip.name} — Himalayan adventure`,
     );
-    setRegion(inferRegion(trip.name));
     setCategory(trip.category ?? "TREK");
     setDifficulty(trip.difficulty ?? "MODERATE");
     setDurationDays(String(trip.durationDays ?? 5));
@@ -227,21 +225,12 @@ export function TrekEditPanel({
             </label>
 
             <div className="grid grid-cols-2 gap-2">
-              <label className="block text-xs font-medium text-slate-600">
-                Region
-                <select
-                  value={region}
-                  onChange={(e) => setRegion(e.target.value)}
-                  disabled={!canManage}
-                  className="mt-1 w-full rounded-lg border border-slate-200 px-2 py-2 text-sm"
-                >
-                  {["Uttarakhand", "Himachal Pradesh", "Ladakh", "Sikkim", "Nepal", "Kashmir"].map(
-                    (r) => (
-                      <option key={r}>{r}</option>
-                    ),
-                  )}
-                </select>
-              </label>
+              <div className="block text-xs font-medium text-slate-600">
+                Region (from title)
+                <div className="mt-1 rounded-lg border border-slate-100 bg-slate-50 px-3 py-2 text-sm text-slate-600">
+                  {inferRegion(name || trip.name)}
+                </div>
+              </div>
               <label className="block text-xs font-medium text-slate-600">
                 Trek Category
                 <select

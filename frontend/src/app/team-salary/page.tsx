@@ -7,12 +7,13 @@ import { useAuth } from "@/lib/auth";
 import { hasRole } from "@/lib/rbac";
 import { AdminPage } from "@/components/AdminPage";
 import { MySalaryCard } from "@/components/dashboard/MySalaryCard";
+import { localYearMonth } from "@/lib/date";
 import { inr } from "@/components/finance/FinanceShell";
 
 export default function TeamSalaryPage() {
   const { user } = useAuth();
   const isManager = hasRole(user?.role, MANAGERS);
-  const [month, setMonth] = useState(new Date().toISOString().slice(0, 7));
+  const [month, setMonth] = useState(localYearMonth());
   const [desk, setDesk] = useState<TeamsSalaryMonth | null>(null);
   const [error, setError] = useState<string | null>(null);
 

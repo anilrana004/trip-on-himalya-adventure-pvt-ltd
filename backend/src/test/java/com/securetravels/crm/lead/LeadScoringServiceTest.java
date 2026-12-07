@@ -4,6 +4,7 @@ import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 
 import java.math.BigDecimal;
+import java.time.Instant;
 import java.time.LocalDate;
 
 import static org.assertj.core.api.Assertions.assertThat;
@@ -102,7 +103,15 @@ class LeadScoringServiceTest {
     void threePersonWebsiteIsWarmNotHot() {
         lead.setSource(Lead.Source.WEBSITE);
         lead.setNumPersons(3);
+        lead.setLastContactedAt(Instant.now());
         assertThat(scoring.score(lead)).isEqualTo(Lead.Heat.WARM);
+    }
+
+    @Test
+    void uncontactedNewWebsiteLeadIsHot() {
+        lead.setSource(Lead.Source.WEBSITE);
+        lead.setNumPersons(1);
+        assertThat(scoring.score(lead)).isEqualTo(Lead.Heat.HOT);
     }
 
     @Test

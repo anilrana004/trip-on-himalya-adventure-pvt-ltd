@@ -4,6 +4,8 @@ import com.securetravels.crm.accounts.Account;
 import com.securetravels.crm.accounts.AccountCommissionPayableService;
 import com.securetravels.crm.accounts.AccountInvoiceService;
 import com.securetravels.crm.accounts.AccountService;
+import com.securetravels.crm.accounts.Opportunity;
+import com.securetravels.crm.accounts.OpportunityService;
 import com.securetravels.crm.booking.dto.BookingCreateRequest;
 import com.securetravels.crm.booking.dto.BookingResponse;
 import com.securetravels.crm.booking.dto.BookingStatusRequest;
@@ -99,6 +101,7 @@ public class BookingService {
     private final AccountService accounts;
     private final AccountCommissionPayableService commissionPayables;
     private final AccountInvoiceService invoices;
+    private final OpportunityService opportunities;
     private final AppProperties appProperties;
     private final org.springframework.context.ApplicationEventPublisher events;
     private final AutomationEventShadow eventShadow;
@@ -114,7 +117,8 @@ public class BookingService {
                           DiscountPolicy discountPolicy, CapacityAlertService capacityAlerts,
                           CommissionLedgerService commissionLedger,
                           AccountService accounts, AccountCommissionPayableService commissionPayables,
-                          AccountInvoiceService invoices, AppProperties appProperties,
+                          AccountInvoiceService invoices, OpportunityService opportunities,
+                          AppProperties appProperties,
                           org.springframework.context.ApplicationEventPublisher events,
                           AutomationEventShadow eventShadow,
                           OperationsHandoffRepository handoffs,
@@ -139,6 +143,7 @@ public class BookingService {
         this.accounts = accounts;
         this.commissionPayables = commissionPayables;
         this.invoices = invoices;
+        this.opportunities = opportunities;
         this.appProperties = appProperties;
         this.events = events;
         this.eventShadow = eventShadow;
@@ -421,6 +426,8 @@ public class BookingService {
                             new LeadStatusRequest(Lead.Status.BOOKING_CONFIRMED, null, statusNote), caller);
                     lead = leads.findById(lead.getId()).orElse(lead);
                 }
+                opportunities.closeOpenForLead(lead.getId(), Opportunity.Status.WON,
+                        "Booking " + booking.getBookingRef() + " confirmed", caller.id());
                 if (booking.getBatchId() != null && !booking.getBatchId().equals(lead.getPreferredBatchId())) {
                     lead.setPreferredBatchId(booking.getBatchId());
                     lead.setTravelDate(booking.getTravelDate());

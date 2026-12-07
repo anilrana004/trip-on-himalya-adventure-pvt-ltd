@@ -9,6 +9,7 @@ import {
   type TeamsSalaryMonth,
 } from "@/lib/api";
 import { FINANCE_PORTAL, canWriteFinance } from "@/lib/rbac";
+import { localYearMonth } from "@/lib/date";
 import { useAuth } from "@/lib/auth";
 import { Protected } from "@/components/Protected";
 import { FinanceShell, KpiCard, inr } from "@/components/finance/FinanceShell";
@@ -26,7 +27,7 @@ const STATUS_TONE: Record<string, string> = {
 export default function FinancePayrollPage() {
   const { user } = useAuth();
   const canEdit = canWriteFinance(user?.role);
-  const [month, setMonth] = useState(new Date().toISOString().slice(0, 7));
+  const [month, setMonth] = useState(localYearMonth());
   const [role, setRole] = useState("");
   const [desk, setDesk] = useState<TeamsSalaryMonth | null>(null);
   const [error, setError] = useState<string | null>(null);

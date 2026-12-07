@@ -31,6 +31,11 @@ public record TeamUserCreateRequest(
         @Size(min = 8, max = 72, message = "password must be 8–72 characters")
         String password,
 
-        UUID vendorId
+        UUID vendorId,
+
+        UUID reportsTo
 ) {
+    public TeamUserCreateRequest(String email, String fullName, Role role, String phone, String password, UUID vendorId) {
+        this(email, fullName, role, phone, password, vendorId, null);
+    }
 }

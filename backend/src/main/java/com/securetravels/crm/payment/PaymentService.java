@@ -4,6 +4,7 @@ import com.securetravels.crm.booking.Booking;
 import com.securetravels.crm.booking.BookingRepository;
 import com.securetravels.crm.common.audit.AuditAction;
 import com.securetravels.crm.common.audit.AuditService;
+import com.securetravels.crm.common.config.AppProperties;
 import com.securetravels.crm.common.exception.BadRequestException;
 import com.securetravels.crm.common.exception.ConflictException;
 import com.securetravels.crm.common.exception.ForbiddenException;
@@ -13,6 +14,8 @@ import com.securetravels.crm.common.util.XssSanitizer;
 import com.securetravels.crm.customer.Customer360;
 import com.securetravels.crm.customer.Customer360Repository;
 import com.securetravels.crm.customer.Customer360Service;
+import com.securetravels.crm.finance.FinanceInvoice;
+import com.securetravels.crm.finance.FinanceInvoiceRepository;
 import com.securetravels.crm.lead.Lead;
 import com.securetravels.crm.lead.LeadRepository;
 import com.securetravels.crm.notification.Notification;
@@ -64,8 +67,8 @@ public class PaymentService {
 
     private static final Set<Role> WRITERS = EnumSet.of(Role.SALES, Role.MANAGER, Role.ADMIN, Role.CEO, Role.FINANCE);
     private static final Set<Role> SEES_ALL = EnumSet.of(Role.MANAGER, Role.ADMIN, Role.CEO, Role.OPS, Role.FINANCE);
-    private static final String APP_URL = "http://localhost:3000";
 
+    private final String appUrl;
     private final PaymentRepository payments;
     private final BookingRepository bookings;
     private final Customer360Repository customers;
@@ -77,12 +80,14 @@ public class PaymentService {
     private final AuditService auditService;
     private final OperationsService operationsService;
     private final Customer360Service customerService;
+    private final FinanceInvoiceRepository financeInvoices;
 
     public PaymentService(PaymentRepository payments, BookingRepository bookings,
                           Customer360Repository customers, LeadRepository leads, UserRepository users,
                           TaskRepository tasks, NotificationRepository notifications, EmailNotifier email,
                           AuditService auditService, OperationsService operationsService,
-                          Customer360Service customerService) {
+                          Customer360Service customerService, FinanceInvoiceRepository financeInvoices,
+                          AppProperties props) {
         this.payments = payments;
         this.bookings = bookings;
         this.customers = customers;
@@ -94,6 +99,9 @@ public class PaymentService {
         this.auditService = auditService;
         this.operationsService = operationsService;
         this.customerService = customerService;
+        this.financeInvoices = financeInvoices;
+        String configured = props.getPublicUrl() == null ? "" : props.getPublicUrl().trim();
+        this.appUrl = configured.endsWith("/") ? configured.substring(0, configured.length() - 1) : configured;
     }
 
     @Transactional
@@ -109,7 +117,11 @@ public class PaymentService {
         Payment payment = new Payment(booking.getId(), request.amount(), request.amountType(), request.dueDate());
         payment.setStatus(Payment.Status.PENDING);
         payment.setRecordedBy(caller.id());
-        payment.setGatewayRef(XssSanitizer.text(request.gatewayRef()));
+        String gatewayRef = sanitizeOptionalRef(request.gatewayRef());
+        if (gatewayRef != null && payments.findByGatewayRef(gatewayRef).isPresent()) {
+            throw new ConflictException("Gateway reference '" + gatewayRef + "' is already recorded on another payment");
+        }
+        payment.setGatewayRef(gatewayRef);
         payment.setNotes(XssSanitizer.text(request.notes()));
         payments.save(payment);
 
@@ -208,7 +220,15 @@ public class PaymentService {
             payment.setPaidAt(Instant.now());
         }
         if (request.gatewayRef() != null && !request.gatewayRef().isBlank()) {
-            payment.setGatewayRef(XssSanitizer.text(request.gatewayRef()));
+            String nextRef = sanitizeOptionalRef(request.gatewayRef());
+            if (nextRef != null) {
+                payments.findByGatewayRef(nextRef)
+                        .filter(other -> !other.getId().equals(paymentId))
+                        .ifPresent(other -> {
+                            throw new ConflictException("Gateway reference '" + nextRef + "' is already recorded on another payment");
+                        });
+            }
+            payment.setGatewayRef(nextRef);
         }
         if (request.note() != null && !request.note().isBlank()) {
             payment.setNotes(XssSanitizer.text(request.note()));
@@ -224,6 +244,7 @@ public class PaymentService {
             retireReminders(booking.getId());
         }
         operationsService.syncPaymentStatus(booking.getId());
+        reconcileInvoices(booking.getId());
         customerService.maintainAggregates(booking.getCustomerId());
         log.info("[payments] booking={} payment={} {} -> {} by={}", booking.getId(), paymentId, oldStatus, to, caller.id());
         return toResponse(payment);
@@ -269,6 +290,7 @@ public class PaymentService {
         auditService.statusChange("PAYMENT", payment.getId(), "status", oldStatus, Payment.Status.COMPLETED.name());
         retireReminders(booking.getId());
         operationsService.syncPaymentStatus(booking.getId());
+        reconcileInvoices(booking.getId());
         customerService.maintainAggregates(booking.getCustomerId());
         log.info("[payments][gateway] booking={} payment={} {} -> COMPLETED ref={}",
                 booking.getId(), payment.getId(), oldStatus, ref);
@@ -304,7 +326,7 @@ public class PaymentService {
                 + (payment.getDueDate() == null ? "" : " on " + payment.getDueDate());
         String link = "/payments?bookingId=" + booking.getId();
         notifications.save(new Notification(assignee, Notification.Channel.IN_APP, title, body, link));
-        users.findById(assignee).ifPresent(u -> email.send(u.getEmail(), title, body + " " + APP_URL + link));
+        users.findById(assignee).ifPresent(u -> email.send(u.getEmail(), title, body + " " + appUrl + link));
         log.info("[payments] reminder created booking={} dueIn={} assignee={}", booking.getId(), when, assignee);
     }
 
@@ -328,7 +350,45 @@ public class PaymentService {
         }
         if (!pending.isEmpty()) {
             operationsService.syncPaymentStatus(bookingId);
+            reconcileInvoices(bookingId);
             bookings.findById(bookingId).ifPresent(b -> customerService.maintainAggregates(b.getCustomerId()));
+        }
+    }
+
+    private void reconcileInvoices(UUID bookingId) {
+        List<FinanceInvoice> linked = financeInvoices.findByBookingIdOrderByIssueDateAscCreatedAtAsc(bookingId);
+        if (linked.isEmpty()) return;
+
+        BigDecimal remaining = BigDecimal.ZERO;
+        for (Payment p : payments.findByBookingIdOrderByCreatedAtAsc(bookingId)) {
+            if (p.getStatus() == Payment.Status.COMPLETED || p.getStatus() == Payment.Status.PARTIAL) {
+                remaining = remaining.add(p.getAmount());
+            }
+        }
+        LocalDate today = LocalDate.now();
+        for (FinanceInvoice inv : linked) {
+            FinanceInvoice.Status cur = inv.getStatus();
+            if (cur == FinanceInvoice.Status.CANCELLED || cur == FinanceInvoice.Status.DRAFT) {
+                continue;
+            }
+            FinanceInvoice.Status next = cur;
+            BigDecimal total = inv.getTotalAmount() == null ? BigDecimal.ZERO : inv.getTotalAmount();
+            if (remaining.compareTo(total) >= 0 && total.signum() > 0) {
+                next = FinanceInvoice.Status.PAID;
+                remaining = remaining.subtract(total);
+            } else if (remaining.signum() > 0) {
+                next = FinanceInvoice.Status.PARTIALLY_PAID;
+                remaining = BigDecimal.ZERO;
+            } else if (cur == FinanceInvoice.Status.PAID || cur == FinanceInvoice.Status.PARTIALLY_PAID) {
+                next = inv.getDueDate().isBefore(today)
+                        ? FinanceInvoice.Status.OVERDUE
+                        : FinanceInvoice.Status.SENT;
+            }
+            if (next != cur) {
+                inv.setStatus(next);
+                financeInvoices.save(inv);
+                auditService.statusChange("FINANCE_INVOICE", inv.getId(), "status", cur.name(), next.name());
+            }
         }
     }
 
@@ -387,6 +447,12 @@ public class PaymentService {
         if (customerId == null) return null;
         Customer360 c = customers.findById(customerId).orElse(null);
         return c == null ? null : c.getFullName();
+    }
+
+    private static String sanitizeOptionalRef(String raw) {
+        if (raw == null) return null;
+        String clean = XssSanitizer.text(raw.trim());
+        return (clean == null || clean.isBlank()) ? null : clean;
     }
 
     private static void requireWriter(Role role) {

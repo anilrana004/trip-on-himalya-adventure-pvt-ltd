@@ -8,6 +8,7 @@ import {
   type Trip,
 } from "@/lib/api";
 import { FINANCE_PORTAL, canWriteFinance } from "@/lib/rbac";
+import { localDateIso } from "@/lib/date";
 import { useAuth } from "@/lib/auth";
 import { Protected } from "@/components/Protected";
 import { FinanceShell, inr, KpiCard } from "@/components/finance/FinanceShell";
@@ -39,7 +40,7 @@ function ExpensesView() {
     category: "GUIDE_FEES",
     title: "",
     amount: 0,
-    expenseDate: new Date().toISOString().slice(0, 10),
+    expenseDate: localDateIso(),
     paymentMethod: "BANK_TRANSFER",
     status: "POSTED",
   });
@@ -79,7 +80,7 @@ function ExpensesView() {
         category: "GUIDE_FEES",
         title: "",
         amount: 0,
-        expenseDate: new Date().toISOString().slice(0, 10),
+        expenseDate: localDateIso(),
         paymentMethod: "BANK_TRANSFER",
         status: "POSTED",
       });

@@ -24,7 +24,7 @@ app:
     webhook-secret: test-sms-webhook-secret
   whatsapp:
     mode: SANDBOX
-    webhook-secret: test-interakt-webhook-secret
+    app-secret: test-interakt-webhook-secret
     country-code: "+91"
   messaging:
     max-attempts: 3

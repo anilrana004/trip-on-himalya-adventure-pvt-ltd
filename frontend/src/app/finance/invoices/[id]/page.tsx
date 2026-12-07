@@ -141,10 +141,23 @@ function GstBillView() {
               </p>
               <p className="mt-2 text-xs">
                 <span className="font-semibold text-slate-700">WhatsApp automation:</span>{" "}
-                <span className="rounded bg-amber-50 px-1.5 py-0.5 font-semibold text-amber-800">
+                <span
+                  className={`rounded px-1.5 py-0.5 font-semibold ${
+                    inv.whatsappDeliveryStatus === "FAILED"
+                      ? "bg-rose-50 text-rose-700"
+                      : inv.whatsappDeliveryStatus === "SENT"
+                        ? "bg-emerald-50 text-emerald-700"
+                        : "bg-amber-50 text-amber-800"
+                  }`}
+                >
                   {inv.whatsappDeliveryStatus}
                 </span>
               </p>
+              {inv.whatsappDeliveryStatus === "FAILED" && inv.whatsappLastError && (
+                <p className="mt-1 rounded bg-rose-50 px-2 py-1 text-[11px] text-rose-700">
+                  WhatsApp error: {inv.whatsappLastError}
+                </p>
+              )}
             </div>
           </section>
 

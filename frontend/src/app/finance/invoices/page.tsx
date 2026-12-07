@@ -5,6 +5,7 @@ import Link from "next/link";
 import { useSearchParams } from "next/navigation";
 import { api, type FinanceInvoice, type FinanceInvoiceCreatePayload } from "@/lib/api";
 import { FINANCE_PORTAL, canWriteFinance } from "@/lib/rbac";
+import { localDateIso, localShiftedDateIso } from "@/lib/date";
 import { useAuth } from "@/lib/auth";
 import { Protected } from "@/components/Protected";
 import { FinanceShell, KpiCard, inr } from "@/components/finance/FinanceShell";
@@ -46,8 +47,8 @@ const emptyForm = (): FinanceInvoiceCreatePayload => ({
   customerStateCode: "05",
   placeOfSupply: "Uttarakhand",
   placeOfSupplyCode: "05",
-  issueDate: new Date().toISOString().slice(0, 10),
-  dueDate: new Date(Date.now() + 14 * 86400000).toISOString().slice(0, 10),
+  issueDate: localDateIso(),
+  dueDate: localShiftedDateIso(14),
   invoiceType: "TAX_INVOICE",
   supplyType: "INTRA",
   reverseCharge: false,

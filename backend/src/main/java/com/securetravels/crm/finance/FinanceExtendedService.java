@@ -1,5 +1,7 @@
 package com.securetravels.crm.finance;
 
+import com.securetravels.crm.basecamp.CompanySetting;
+import com.securetravels.crm.basecamp.CompanySettingRepository;
 import com.securetravels.crm.booking.Booking;
 import com.securetravels.crm.booking.BookingRepository;
 import com.securetravels.crm.common.exception.BadRequestException;
@@ -7,6 +9,12 @@ import com.securetravels.crm.common.exception.ForbiddenException;
 import com.securetravels.crm.common.exception.NotFoundException;
 import com.securetravels.crm.common.util.PhoneUtils;
 import com.securetravels.crm.common.util.XssSanitizer;
+import com.securetravels.crm.communications.SendDecision;
+import com.securetravels.crm.communications.SendGateService;
+import com.securetravels.crm.communications.SendRequest;
+import com.securetravels.crm.communications.SubjectType;
+import com.securetravels.crm.customer.Customer360;
+import com.securetravels.crm.customer.Customer360Repository;
 import com.securetravels.crm.finance.dto.FinanceAgingResponse;
 import com.securetravels.crm.finance.dto.FinanceBudgetRequest;
 import com.securetravels.crm.finance.dto.FinanceBudgetResponse;
@@ -25,8 +33,14 @@ import com.securetravels.crm.trip.Trip;
 import com.securetravels.crm.trip.TripRepository;
 import com.securetravels.crm.user.Role;
 import com.securetravels.crm.user.UserPrincipal;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.TransactionDefinition;
 import org.springframework.transaction.annotation.Transactional;
+import org.springframework.transaction.support.TransactionSynchronization;
+import org.springframework.transaction.support.TransactionSynchronizationManager;
+import org.springframework.transaction.support.TransactionTemplate;
 
 import java.math.BigDecimal;
 import java.math.RoundingMode;
@@ -53,6 +67,7 @@ import java.util.stream.Collectors;
 @Service
 public class FinanceExtendedService {
 
+    private static final Logger log = LoggerFactory.getLogger(FinanceExtendedService.class);
     private static final Set<Role> FINANCE_ACCESS = EnumSet.of(
             Role.FINANCE, Role.MANAGER, Role.ADMIN, Role.CEO);
     private static final Set<Role> FINANCE_WRITE = EnumSet.of(Role.FINANCE, Role.ADMIN, Role.CEO);
@@ -66,11 +81,18 @@ public class FinanceExtendedService {
     private final FinanceInvoiceRepository invoices;
     private final FinanceVendorPayoutRepository payouts;
     private final FinanceBudgetRepository budgets;
+    private final CompanySettingRepository settings;
+    private final Customer360Repository customers;
+    private final SendGateService sendGate;
+    private final TransactionTemplate tx;
+    private final TransactionTemplate txRead;
 
     public FinanceExtendedService(PaymentRepository payments, BookingRepository bookings,
                                   FinanceExpenseRepository expenses, TripRepository trips,
                                   FinanceInvoiceRepository invoices, FinanceVendorPayoutRepository payouts,
-                                  FinanceBudgetRepository budgets) {
+                                  FinanceBudgetRepository budgets, CompanySettingRepository settings,
+                                  Customer360Repository customers, SendGateService sendGate,
+                                  TransactionTemplate txTemplate) {
         this.payments = payments;
         this.bookings = bookings;
         this.expenses = expenses;
@@ -78,6 +100,13 @@ public class FinanceExtendedService {
         this.invoices = invoices;
         this.payouts = payouts;
         this.budgets = budgets;
+        this.settings = settings;
+        this.customers = customers;
+        this.sendGate = sendGate;
+        this.tx = new TransactionTemplate(txTemplate.getTransactionManager());
+        this.tx.setPropagationBehavior(TransactionDefinition.PROPAGATION_REQUIRES_NEW);
+        this.txRead = new TransactionTemplate(txTemplate.getTransactionManager());
+        this.txRead.setReadOnly(true);
     }
 
     @Transactional(readOnly = true)
@@ -288,7 +317,6 @@ public class FinanceExtendedService {
         return FinanceInvoiceResponse.from(inv, displayStatus(inv, LocalDate.now()));
     }
 
-    @Transactional
     public FinanceInvoiceResponse createInvoice(FinanceInvoiceRequest request, UserPrincipal caller) {
         requireWrite(caller);
         String whatsapp = PhoneUtils.normalize(request.customerWhatsapp());
@@ -296,107 +324,117 @@ public class FinanceExtendedService {
             throw new BadRequestException("Valid Indian WhatsApp mobile is required (10 digits)");
         }
 
-        String prefix = "TOH/" + LocalDate.now().format(DateTimeFormatter.ofPattern("yy")) + "-"
-                + LocalDate.now().format(DateTimeFormatter.ofPattern("MM")) + "/";
-        long seq = invoices.countByInvoiceNoStartingWith(prefix) + 1;
-        String invoiceNo = prefix + String.format("%04d", seq);
-
-        List<FinanceInvoiceLine> builtLines = new ArrayList<>();
-        BigDecimal taxable = BigDecimal.ZERO;
-        BigDecimal gstRate = new BigDecimal("5.00");
-        for (FinanceInvoiceLineRequest line : request.lines()) {
-            BigDecimal qty = line.quantity();
-            BigDecimal rate = line.rate();
-            BigDecimal lineTaxable = qty.multiply(rate).setScale(2, RoundingMode.HALF_UP);
-            taxable = taxable.add(lineTaxable);
-            if (line.gstRate() != null) gstRate = line.gstRate();
-            builtLines.add(new FinanceInvoiceLine(
-                    XssSanitizer.text(line.description()),
-                    qty,
-                    line.unit() != null ? line.unit() : "NOS",
-                    rate,
-                    lineTaxable,
-                    line.hsnSac() != null ? line.hsnSac() : (request.sacCode() != null ? request.sacCode() : "998555"),
-                    line.gstRate() != null ? line.gstRate() : new BigDecimal("5.00")));
-        }
-
-        FinanceInvoice.SupplyType supply = request.supplyType() != null
-                ? request.supplyType() : FinanceInvoice.SupplyType.INTRA;
-        String sellerStateCode = "05";
-        String buyerStateCode = firstNonBlank(request.customerStateCode(), request.placeOfSupplyCode(), sellerStateCode);
-        if (request.supplyType() == null
-                && buyerStateCode != null
-                && !buyerStateCode.equalsIgnoreCase(sellerStateCode)) {
-            supply = FinanceInvoice.SupplyType.INTER;
-        }
-
-        BigDecimal cgstRate = BigDecimal.ZERO;
-        BigDecimal sgstRate = BigDecimal.ZERO;
-        BigDecimal igstRate = BigDecimal.ZERO;
-        BigDecimal cgstAmt = BigDecimal.ZERO;
-        BigDecimal sgstAmt = BigDecimal.ZERO;
-        BigDecimal igstAmt = BigDecimal.ZERO;
-        if (supply == FinanceInvoice.SupplyType.INTER) {
-            igstRate = gstRate;
-            igstAmt = taxable.multiply(igstRate).divide(BigDecimal.valueOf(100), 2, RoundingMode.HALF_UP);
-        } else {
-            cgstRate = gstRate.divide(BigDecimal.valueOf(2), 2, RoundingMode.HALF_UP);
-            sgstRate = cgstRate;
-            cgstAmt = taxable.multiply(cgstRate).divide(BigDecimal.valueOf(100), 2, RoundingMode.HALF_UP);
-            sgstAmt = taxable.multiply(sgstRate).divide(BigDecimal.valueOf(100), 2, RoundingMode.HALF_UP);
-        }
-        BigDecimal tax = cgstAmt.add(sgstAmt).add(igstAmt);
-        BigDecimal total = taxable.add(tax);
-
-        FinanceInvoice inv = new FinanceInvoice(
-                invoiceNo,
-                XssSanitizer.text(request.customerName()),
-                request.issueDate(),
-                request.dueDate(),
-                taxable);
-        inv.setBookingId(request.bookingId());
-        inv.setCustomerEmail(XssSanitizer.text(request.customerEmail()));
-        inv.setCustomerWhatsapp(whatsapp);
-        inv.setCustomerPhone(PhoneUtils.normalize(request.customerPhone()) != null
-                ? PhoneUtils.normalize(request.customerPhone()) : whatsapp);
-        inv.setCustomerGstin(upper(XssSanitizer.text(request.customerGstin())));
-        inv.setCustomerAddress(XssSanitizer.text(request.customerAddress()));
-        inv.setCustomerState(firstNonBlank(XssSanitizer.text(request.customerState()), "Uttarakhand"));
-        inv.setCustomerStateCode(buyerStateCode);
-        inv.setPlaceOfSupply(firstNonBlank(XssSanitizer.text(request.placeOfSupply()), inv.getCustomerState()));
-        inv.setPlaceOfSupplyCode(firstNonBlank(request.placeOfSupplyCode(), buyerStateCode));
-
-        applySellerDefaults(inv);
-        inv.setInvoiceType(request.invoiceType() != null ? request.invoiceType() : FinanceInvoice.InvoiceType.TAX_INVOICE);
-        inv.setSupplyType(supply);
-        inv.setReverseCharge(Boolean.TRUE.equals(request.reverseCharge()));
-        inv.setSacCode(request.sacCode() != null ? request.sacCode() : "998555");
-        inv.setCgstRate(cgstRate);
-        inv.setSgstRate(sgstRate);
-        inv.setIgstRate(igstRate);
-        inv.setCgstAmount(cgstAmt);
-        inv.setSgstAmount(sgstAmt);
-        inv.setIgstAmount(igstAmt);
-        inv.setTaxAmount(tax);
-        inv.setTotalAmount(total);
-        inv.setAmountInWords(IndianAmountInWords.of(total));
-        inv.setStatus(request.status() != null ? request.status() : FinanceInvoice.Status.SENT);
-        inv.setNotes(XssSanitizer.text(request.notes()));
-        inv.setDeclaration(firstNonBlank(
-                XssSanitizer.text(request.declaration()),
-                "We declare that this invoice shows the actual price of the services described and that all particulars are true and correct."));
-        inv.setRecordedBy(caller.id());
-        inv.clearAndAddLines(builtLines);
-
         boolean queueWa = request.queueWhatsapp() == null || Boolean.TRUE.equals(request.queueWhatsapp());
-        if (queueWa) {
-            inv.setWhatsappDeliveryStatus(FinanceInvoice.WhatsappDeliveryStatus.QUEUED);
-            inv.setWhatsappQueuedAt(Instant.now());
-        } else {
-            inv.setWhatsappDeliveryStatus(FinanceInvoice.WhatsappDeliveryStatus.PENDING);
-        }
 
-        return FinanceInvoiceResponse.from(invoices.save(inv));
+        UUID invoiceId = tx.execute(status -> {
+            Map<String, String> company = loadCompanySettings();
+            String prefix = "TOH/" + LocalDate.now().format(DateTimeFormatter.ofPattern("yy")) + "-"
+                    + LocalDate.now().format(DateTimeFormatter.ofPattern("MM")) + "/";
+            long seq = invoices.countByInvoiceNoStartingWith(prefix) + 1;
+            String invoiceNo = prefix + String.format("%04d", seq);
+
+            List<FinanceInvoiceLine> builtLines = new ArrayList<>();
+            BigDecimal taxable = BigDecimal.ZERO;
+            BigDecimal gstRate = new BigDecimal("5.00");
+            for (FinanceInvoiceLineRequest line : request.lines()) {
+                BigDecimal qty = line.quantity();
+                BigDecimal rate = line.rate();
+                BigDecimal lineTaxable = qty.multiply(rate).setScale(2, RoundingMode.HALF_UP);
+                taxable = taxable.add(lineTaxable);
+                if (line.gstRate() != null) gstRate = line.gstRate();
+                builtLines.add(new FinanceInvoiceLine(
+                        XssSanitizer.text(line.description()),
+                        qty,
+                        line.unit() != null ? line.unit() : "NOS",
+                        rate,
+                        lineTaxable,
+                        line.hsnSac() != null ? line.hsnSac() : (request.sacCode() != null ? request.sacCode() : "998555"),
+                        line.gstRate() != null ? line.gstRate() : new BigDecimal("5.00")));
+            }
+
+            FinanceInvoice.SupplyType supply = request.supplyType() != null
+                    ? request.supplyType() : FinanceInvoice.SupplyType.INTRA;
+            String sellerStateCode = firstNonBlank(company.get("company.state_code"), "05");
+            String buyerStateCode = firstNonBlank(request.customerStateCode(), request.placeOfSupplyCode(), sellerStateCode);
+            if (request.supplyType() == null
+                    && buyerStateCode != null
+                    && !buyerStateCode.equalsIgnoreCase(sellerStateCode)) {
+                supply = FinanceInvoice.SupplyType.INTER;
+            }
+
+            BigDecimal cgstRate = BigDecimal.ZERO;
+            BigDecimal sgstRate = BigDecimal.ZERO;
+            BigDecimal igstRate = BigDecimal.ZERO;
+            BigDecimal cgstAmt = BigDecimal.ZERO;
+            BigDecimal sgstAmt = BigDecimal.ZERO;
+            BigDecimal igstAmt = BigDecimal.ZERO;
+            if (supply == FinanceInvoice.SupplyType.INTER) {
+                igstRate = gstRate;
+                igstAmt = taxable.multiply(igstRate).divide(BigDecimal.valueOf(100), 2, RoundingMode.HALF_UP);
+            } else {
+                cgstRate = gstRate.divide(BigDecimal.valueOf(2), 2, RoundingMode.HALF_UP);
+                sgstRate = cgstRate;
+                cgstAmt = taxable.multiply(cgstRate).divide(BigDecimal.valueOf(100), 2, RoundingMode.HALF_UP);
+                sgstAmt = taxable.multiply(sgstRate).divide(BigDecimal.valueOf(100), 2, RoundingMode.HALF_UP);
+            }
+            BigDecimal tax = cgstAmt.add(sgstAmt).add(igstAmt);
+            BigDecimal total = taxable.add(tax);
+
+            FinanceInvoice inv = new FinanceInvoice(
+                    invoiceNo,
+                    XssSanitizer.text(request.customerName()),
+                    request.issueDate(),
+                    request.dueDate(),
+                    taxable);
+            inv.setBookingId(request.bookingId());
+            inv.setCustomerEmail(XssSanitizer.text(request.customerEmail()));
+            inv.setCustomerWhatsapp(whatsapp);
+            inv.setCustomerPhone(PhoneUtils.normalize(request.customerPhone()) != null
+                    ? PhoneUtils.normalize(request.customerPhone()) : whatsapp);
+            inv.setCustomerGstin(upper(XssSanitizer.text(request.customerGstin())));
+            inv.setCustomerAddress(XssSanitizer.text(request.customerAddress()));
+            inv.setCustomerState(firstNonBlank(XssSanitizer.text(request.customerState()),
+                    firstNonBlank(company.get("company.state"), "Uttarakhand")));
+            inv.setCustomerStateCode(buyerStateCode);
+            inv.setPlaceOfSupply(firstNonBlank(XssSanitizer.text(request.placeOfSupply()), inv.getCustomerState()));
+            inv.setPlaceOfSupplyCode(firstNonBlank(request.placeOfSupplyCode(), buyerStateCode));
+
+            applySellerDefaults(inv, company);
+            inv.setInvoiceType(request.invoiceType() != null ? request.invoiceType() : FinanceInvoice.InvoiceType.TAX_INVOICE);
+            inv.setSupplyType(supply);
+            inv.setReverseCharge(Boolean.TRUE.equals(request.reverseCharge()));
+            inv.setSacCode(request.sacCode() != null ? request.sacCode() : "998555");
+            inv.setCgstRate(cgstRate);
+            inv.setSgstRate(sgstRate);
+            inv.setIgstRate(igstRate);
+            inv.setCgstAmount(cgstAmt);
+            inv.setSgstAmount(sgstAmt);
+            inv.setIgstAmount(igstAmt);
+            inv.setTaxAmount(tax);
+            inv.setTotalAmount(total);
+            inv.setAmountInWords(IndianAmountInWords.of(total));
+            inv.setStatus(resolveInitialInvoiceStatus(request, total));
+            inv.setNotes(XssSanitizer.text(request.notes()));
+            inv.setDeclaration(firstNonBlank(
+                    XssSanitizer.text(request.declaration()),
+                    "We declare that this invoice shows the actual price of the services described and that all particulars are true and correct."));
+            inv.setRecordedBy(caller.id());
+            inv.clearAndAddLines(builtLines);
+
+            if (queueWa) {
+                inv.setWhatsappDeliveryStatus(FinanceInvoice.WhatsappDeliveryStatus.QUEUED);
+                inv.setWhatsappQueuedAt(Instant.now());
+            } else {
+                inv.setWhatsappDeliveryStatus(FinanceInvoice.WhatsappDeliveryStatus.PENDING);
+            }
+
+            return invoices.saveAndFlush(inv).getId();
+        });
+
+        if (queueWa && invoiceId != null) {
+            dispatchAfterOuterCommitOrNow(invoiceId, caller.id());
+        }
+        return readInvoiceResponse(invoiceId);
     }
 
     @Transactional
@@ -405,25 +443,143 @@ public class FinanceExtendedService {
         FinanceInvoice inv = invoices.findDetailedById(id)
                 .orElseThrow(() -> new NotFoundException("Invoice not found: " + id));
         inv.setStatus(status);
-        return FinanceInvoiceResponse.from(invoices.save(inv));
+        return FinanceInvoiceResponse.from(invoices.save(inv), displayStatus(inv, LocalDate.now()));
     }
 
     /**
-     * Queues the GST invoice for WhatsApp delivery (automation hook).
-     * Actual Meta/WhatsApp Business send will pick QUEUED rows.
+     * Queues and dispatches the GST invoice via WhatsApp (SendGateService + INVOICE_TAX_BILL).
      */
-    @Transactional
     public FinanceInvoiceResponse queueInvoiceWhatsapp(UUID id, UserPrincipal caller) {
         requireWrite(caller);
-        FinanceInvoice inv = invoices.findDetailedById(id)
-                .orElseThrow(() -> new NotFoundException("Invoice not found: " + id));
-        if (inv.getCustomerWhatsapp() == null || inv.getCustomerWhatsapp().isBlank()) {
-            throw new BadRequestException("Invoice has no WhatsApp number — add customer WhatsApp first");
+        tx.executeWithoutResult(status -> {
+            FinanceInvoice inv = invoices.findDetailedById(id)
+                    .orElseThrow(() -> new NotFoundException("Invoice not found: " + id));
+            if (inv.getCustomerWhatsapp() == null || inv.getCustomerWhatsapp().isBlank()) {
+                throw new BadRequestException("Invoice has no WhatsApp number — add customer WhatsApp first");
+            }
+            inv.setWhatsappDeliveryStatus(FinanceInvoice.WhatsappDeliveryStatus.QUEUED);
+            inv.setWhatsappQueuedAt(Instant.now());
+            inv.setWhatsappLastError(null);
+            invoices.saveAndFlush(inv);
+        });
+
+        dispatchAfterOuterCommitOrNow(id, caller.id());
+        return readInvoiceResponse(id);
+    }
+
+    private void dispatchAfterOuterCommitOrNow(UUID invoiceId, UUID actorId) {
+        if (TransactionSynchronizationManager.isActualTransactionActive()) {
+            TransactionSynchronizationManager.registerSynchronization(new TransactionSynchronization() {
+                @Override
+                public void afterCommit() {
+                    dispatchInvoiceWhatsapp(invoiceId, actorId);
+                }
+            });
+        } else {
+            dispatchInvoiceWhatsapp(invoiceId, actorId);
         }
-        inv.setWhatsappDeliveryStatus(FinanceInvoice.WhatsappDeliveryStatus.QUEUED);
-        inv.setWhatsappQueuedAt(Instant.now());
-        inv.setWhatsappLastError(null);
-        return FinanceInvoiceResponse.from(invoices.save(inv));
+    }
+
+    private void dispatchInvoiceWhatsapp(UUID invoiceId, UUID actorId) {
+        InvoiceDispatchSnapshot snapshot = txRead.execute(status -> invoices.findDetailedById(invoiceId)
+                .map(inv -> new InvoiceDispatchSnapshot(
+                        inv.getId(),
+                        inv.getBookingId(),
+                        inv.getCustomerWhatsapp(),
+                        inv.getCustomerName(),
+                        inv.getInvoiceNo(),
+                        inv.getTotalAmount(),
+                        inv.getDueDate()))
+                .orElse(null));
+        if (snapshot == null || snapshot.whatsapp() == null || snapshot.whatsapp().isBlank()) {
+            return;
+        }
+        String digits = PhoneUtils.normalize(snapshot.whatsapp());
+        if (digits == null) {
+            markInvoiceWhatsappFailed(invoiceId, "Invalid Indian WhatsApp mobile number");
+            return;
+        }
+        SubjectType subjectType = snapshot.bookingId() != null ? SubjectType.BOOKING : SubjectType.CUSTOMER;
+        UUID subjectId = snapshot.bookingId() != null
+                ? snapshot.bookingId()
+                : customers.findByMobileDigits(digits).map(Customer360::getId).orElse(invoiceId);
+
+        try {
+            SendDecision decision = sendGate.request(SendRequest.whatsappTemplate(
+                    subjectType,
+                    subjectId,
+                    "INVOICE_TAX_BILL",
+                    digits,
+                    List.of(
+                            blank(snapshot.customerName()),
+                            blank(snapshot.invoiceNo()),
+                            "INR " + (snapshot.totalAmount() == null ? "0.00" : snapshot.totalAmount().toPlainString()),
+                            snapshot.dueDate() == null ? "-" : snapshot.dueDate().toString()),
+                    actorId));
+            if (decision.accepted()) {
+                tx.executeWithoutResult(status -> invoices.findById(invoiceId).ifPresent(inv -> {
+                    inv.setWhatsappDeliveryStatus(FinanceInvoice.WhatsappDeliveryStatus.SENT);
+                    inv.setWhatsappSentAt(Instant.now());
+                    inv.setWhatsappLastError(null);
+                    invoices.save(inv);
+                }));
+            } else {
+                markInvoiceWhatsappFailed(invoiceId, decision.reason());
+            }
+        } catch (RuntimeException ex) {
+            log.warn("[finance][whatsapp] failed sending invoice {}: {}", invoiceId, ex.getMessage());
+            markInvoiceWhatsappFailed(invoiceId, ex.getMessage());
+        }
+    }
+
+    private void markInvoiceWhatsappFailed(UUID invoiceId, String reason) {
+        String clean = reason == null || reason.isBlank() ? "WhatsApp dispatch failed" : reason.trim();
+        if (clean.length() > 1000) clean = clean.substring(0, 1000);
+        final String err = clean;
+        tx.executeWithoutResult(status -> invoices.findById(invoiceId).ifPresent(inv -> {
+            inv.setWhatsappDeliveryStatus(FinanceInvoice.WhatsappDeliveryStatus.FAILED);
+            inv.setWhatsappLastError(err);
+            invoices.save(inv);
+        }));
+    }
+
+    private FinanceInvoiceResponse readInvoiceResponse(UUID invoiceId) {
+        return txRead.execute(status -> {
+            FinanceInvoice inv = invoices.findDetailedById(invoiceId)
+                    .orElseThrow(() -> new NotFoundException("Invoice not found: " + invoiceId));
+            return FinanceInvoiceResponse.from(inv, displayStatus(inv, LocalDate.now()));
+        });
+    }
+
+    private FinanceInvoice.Status resolveInitialInvoiceStatus(FinanceInvoiceRequest request, BigDecimal total) {
+        if (request.status() != null) {
+            return request.status();
+        }
+        if (request.bookingId() != null) {
+            BigDecimal collected = BigDecimal.ZERO;
+            for (Payment p : payments.findByBookingIdOrderByCreatedAtAsc(request.bookingId())) {
+                if (p.getStatus() == Payment.Status.COMPLETED || p.getStatus() == Payment.Status.PARTIAL) {
+                    collected = collected.add(p.getAmount());
+                }
+            }
+            if (collected.compareTo(total) >= 0 && total.signum() > 0) {
+                return FinanceInvoice.Status.PAID;
+            }
+            if (collected.signum() > 0) {
+                return FinanceInvoice.Status.PARTIALLY_PAID;
+            }
+        }
+        return FinanceInvoice.Status.SENT;
+    }
+
+    private Map<String, String> loadCompanySettings() {
+        Map<String, String> map = new LinkedHashMap<>();
+        for (CompanySetting s : settings.findAllByOrderBySettingKeyAsc()) {
+            if (s.getSettingValue() != null && !s.getSettingValue().isBlank()) {
+                map.put(s.getSettingKey(), s.getSettingValue().trim());
+            }
+        }
+        return map;
     }
 
     private static FinanceInvoice.Status displayStatus(FinanceInvoice i, LocalDate today) {
@@ -435,19 +591,34 @@ public class FinanceExtendedService {
         return status;
     }
 
-    private static void applySellerDefaults(FinanceInvoice inv) {
-        inv.setSellerLegalName("Trip On Himalaya Adventures");
-        inv.setSellerTradeName("Trip On Himalaya");
-        inv.setSellerGstin("05AABCT0000A1Z5");
-        inv.setSellerAddress("Near Mall Road, Rishikesh, Uttarakhand 249201, India");
-        inv.setSellerState("Uttarakhand");
-        inv.setSellerStateCode("05");
-        inv.setSellerPhone("9876000000");
-        inv.setSellerEmail("accounts@triponhimalaya.com");
-        inv.setSellerBankName("HDFC Bank");
-        inv.setSellerBankAccount("50200012345678");
-        inv.setSellerBankIfsc("HDFC0001234");
+    private static void applySellerDefaults(FinanceInvoice inv, Map<String, String> company) {
+        inv.setSellerLegalName(firstNonBlank(company.get("company.legal_name"), "Trip On Himalaya Adventures"));
+        inv.setSellerTradeName(firstNonBlank(company.get("company.trade_name"), "Trip On Himalaya"));
+        inv.setSellerGstin(firstNonBlank(company.get("company.gstin"), "05AABCT0000A1Z5"));
+        inv.setSellerAddress(firstNonBlank(company.get("company.address"),
+                "Near Mall Road, Rishikesh, Uttarakhand 249201, India"));
+        inv.setSellerState(firstNonBlank(company.get("company.state"), "Uttarakhand"));
+        inv.setSellerStateCode(firstNonBlank(company.get("company.state_code"), "05"));
+        inv.setSellerPhone(firstNonBlank(company.get("company.support_phone"), "9876000000"));
+        inv.setSellerEmail(firstNonBlank(company.get("company.support_email"), "accounts@triponhimalaya.com"));
+        inv.setSellerBankName(firstNonBlank(company.get("company.bank_name"), "HDFC Bank"));
+        inv.setSellerBankAccount(firstNonBlank(company.get("company.bank_account"), "50200012345678"));
+        inv.setSellerBankIfsc(firstNonBlank(company.get("company.bank_ifsc"), "HDFC0001234"));
     }
+
+    private static String blank(String value) {
+        return value == null || value.isBlank() ? "-" : value.trim();
+    }
+
+    private record InvoiceDispatchSnapshot(
+            UUID id,
+            UUID bookingId,
+            String whatsapp,
+            String customerName,
+            String invoiceNo,
+            BigDecimal totalAmount,
+            LocalDate dueDate
+    ) {}
 
     private static String firstNonBlank(String... values) {
         if (values == null) return null;

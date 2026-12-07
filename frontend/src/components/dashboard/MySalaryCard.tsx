@@ -3,10 +3,11 @@
 import { useCallback, useEffect, useState } from "react";
 import Link from "next/link";
 import { api, type TeamsSalaryDay, type TeamsSalaryLine } from "@/lib/api";
+import { localYearMonth } from "@/lib/date";
 import { inr } from "@/components/finance/FinanceShell";
 
 function currentMonth() {
-  return new Date().toISOString().slice(0, 7);
+  return localYearMonth();
 }
 
 const STATUS_TONE: Record<string, string> = {

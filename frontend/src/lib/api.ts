@@ -539,6 +539,8 @@ export type TeamUser = {
   vendorId?: string | null;
   vendorName?: string | null;
   vendorCategory?: string | null;
+  reportsTo?: string | null;
+  reportsToName?: string | null;
 };
 
 export type FinanceOverview = {
@@ -796,6 +798,7 @@ export type TeamUserCreatePayload = {
   phone?: string;
   password: string;
   vendorId?: string;
+  reportsTo?: string | null;
 };
 
 export type TeamUserUpdatePayload = {
@@ -805,6 +808,8 @@ export type TeamUserUpdatePayload = {
   active?: boolean;
   password?: string;
   vendorId?: string | null;
+  reportsTo?: string | null;
+  clearReportsTo?: boolean;
 };
 
 export type InboxThread = {
@@ -2462,6 +2467,12 @@ export const api = {
 
   getCaptureSummary: (days = 30) =>
     request<CaptureSummary>(`/api/marketing/capture/summary${qs({ days })}`),
+
+  validateCapture: (payload: Record<string, unknown>) =>
+    request<CaptureValidationResult>("/api/capture/validate", {
+      method: "POST",
+      body: JSON.stringify(payload),
+    }),
 
   getPipelineStages: () => request<PipelineStage[]>("/api/pipeline-stages"),
 

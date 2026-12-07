@@ -44,7 +44,10 @@ class TaskAutomationIT extends BaseIT {
         assertThat(task.getAssigneeId()).isEqualTo(sales);
         assertThat(task.getDueAt()).isBetween(Instant.now().minusSeconds(5),
                 Instant.now().plus(7, ChronoUnit.MINUTES));
-        assertThat(task.getSlaDeadline()).isEqualTo(task.getDueAt().plus(1, ChronoUnit.HOURS));
+        // WEBSITE is a fast-track source: 15-minute SLA (~10 min after +5m dueAt).
+        assertThat(task.getSlaDeadline()).isBetween(
+                task.getDueAt().plus(9, ChronoUnit.MINUTES),
+                task.getDueAt().plus(11, ChronoUnit.MINUTES));
 
         mockMvc.perform(get("/api/tasks").header("Authorization", authHeader(token)))
                 .andExpect(status().isOk())
@@ -58,6 +61,11 @@ class TaskAutomationIT extends BaseIT {
                     assertThat(n.getTitle()).isEqualTo("Call within 5 minutes");
                     assertThat(n.getLink()).isEqualTo("/leads/" + id);
                 });
+
+        // Non-fast-track sources (WALK_IN) keep the standard 1-hour SLA.
+        String walkInId = createLeadWithSource(token, "WalkIn Customer", "9876500199", "WALK_IN");
+        Task walkInTask = taskRepository.findByLeadIdOrderByDueAtAsc(UUID.fromString(walkInId)).get(0);
+        assertThat(walkInTask.getSlaDeadline()).isEqualTo(walkInTask.getDueAt().plus(1, ChronoUnit.HOURS));
     }
 
     @Test
@@ -231,15 +239,19 @@ class TaskAutomationIT extends BaseIT {
     }
 
     private String createLead(String token, String name, String mobile) throws Exception {
+        return createLeadWithSource(token, name, mobile, "WEBSITE");
+    }
+
+    private String createLeadWithSource(String token, String name, String mobile, String source) throws Exception {
         Map<String, Object> map = new LinkedHashMap<>();
         map.put("customerName", name);
         map.put("mobileNumber", mobile);
         map.put("whatsappNumber", mobile);
-        map.put("source", "WEBSITE");
+        map.put("source", source);
         map.put("destination", "Kedarnath");
         map.put("numPersons", 2);
         map.put("budget", 15000);
-        map.put("travelDate", "2026-12-24");
+        map.put("travelDate", java.time.LocalDate.now().plusDays(17).toString());
         map.put("consentGiven", true);
         String body = mockMvc.perform(post("/api/leads")
                         .header("Authorization", authHeader(token))

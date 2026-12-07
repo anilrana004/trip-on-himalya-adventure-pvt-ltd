@@ -5,6 +5,7 @@ import com.securetravels.crm.user.Role;
 import org.junit.jupiter.api.Test;
 import org.springframework.http.MediaType;
 
+import java.time.LocalDate;
 import java.util.List;
 import java.util.Map;
 import java.util.UUID;
@@ -47,6 +48,8 @@ class RevenueChainE2EIT extends BaseIT {
         String sales = salesToken();
         String ops = opsToken();
 
+        String travelDate = LocalDate.now().plusDays(30).toString();
+
         // ---------------------------------------------------------------- 1. lead
         String leadResp = mockMvc.perform(post("/api/leads")
                         .header("Authorization", authHeader(sales))
@@ -58,7 +61,7 @@ class RevenueChainE2EIT extends BaseIT {
                                 Map.entry("email", "ananya@example.in"),
                                 Map.entry("source", "WEBSITE"),
                                 Map.entry("destination", "Kedarnath"),
-                                Map.entry("travelDate", "2026-12-01"),
+                                Map.entry("travelDate", travelDate),
                                 Map.entry("numPersons", 2),
                                 Map.entry("remarks", "E2E chain test"),
                                 Map.entry("consentGiven", true),
@@ -90,7 +93,7 @@ class RevenueChainE2EIT extends BaseIT {
 
         // ------------------------------------------------------- 3. trip + batch
         UUID tripId = createTrip(manager, "Kedarnath-E2E", "MODERATE");
-        UUID batchId = createBatch(manager, tripId, "2026-12-01", 12);
+        UUID batchId = createBatch(manager, tripId, travelDate, 12);
 
         // ------------------------------------------------------------- 4. booking
         String bookingResp = mockMvc.perform(post("/api/bookings")
@@ -101,7 +104,7 @@ class RevenueChainE2EIT extends BaseIT {
                                 "tripId", tripId.toString(),
                                 "batchId", batchId.toString(),
                                 "numTravellers", 2,
-                                "travelDate", "2026-12-01",
+                                "travelDate", travelDate,
                                 "travellers", List.of(
                                         traveller("Ananya Desai", 34, "9800011111"),
                                         traveller("Vihaan Desai", 9, "9800022222"))))))

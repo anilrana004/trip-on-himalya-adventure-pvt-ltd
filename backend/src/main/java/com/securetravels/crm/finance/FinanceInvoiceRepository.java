@@ -21,5 +21,7 @@ public interface FinanceInvoiceRepository extends JpaRepository<FinanceInvoice, 
 
     Optional<FinanceInvoice> findByInvoiceNoIgnoreCase(String invoiceNo);
 
+    List<FinanceInvoice> findByBookingIdOrderByIssueDateAscCreatedAtAsc(UUID bookingId);
+
     long countByInvoiceNoStartingWith(String prefix);
 }

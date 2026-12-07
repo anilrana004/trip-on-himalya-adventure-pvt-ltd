@@ -1,5 +1,8 @@
 package com.securetravels.crm.storefront;
 
+import com.securetravels.crm.common.config.SecureTravelsCatalogueSeeder;
+import com.securetravels.crm.trip.TripRepository;
+import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -24,6 +27,16 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 class StorefrontIT {
 
     @Autowired MockMvc mockMvc;
+    @Autowired TripRepository trips;
+    @Autowired SecureTravelsCatalogueSeeder catalogueSeeder;
+
+    @BeforeEach
+    void ensureCataloguePresent() {
+        // Earlier BaseIT classes truncate trips; re-seed the public catalogue when missing.
+        if (trips.findBySlug("kedarkantha-trek").isEmpty()) {
+            catalogueSeeder.run();
+        }
+    }
 
     @Test
     @DisplayName("GET /api/storefront/trips is public and returns live cards")

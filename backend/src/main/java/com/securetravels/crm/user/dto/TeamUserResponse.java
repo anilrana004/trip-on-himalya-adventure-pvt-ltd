@@ -16,9 +16,15 @@ public record TeamUserResponse(
         Instant createdAt,
         UUID vendorId,
         String vendorName,
-        String vendorCategory
+        String vendorCategory,
+        UUID reportsTo,
+        String reportsToName
 ) {
     public static TeamUserResponse from(User user, String vendorName, String vendorCategory) {
+        return from(user, vendorName, vendorCategory, null);
+    }
+
+    public static TeamUserResponse from(User user, String vendorName, String vendorCategory, String reportsToName) {
         return new TeamUserResponse(
                 user.getId(),
                 user.getEmail(),
@@ -29,6 +35,8 @@ public record TeamUserResponse(
                 user.getCreatedAt(),
                 user.getVendorId(),
                 vendorName,
-                vendorCategory);
+                vendorCategory,
+                user.getReportsTo(),
+                reportsToName);
     }
 }

@@ -37,9 +37,7 @@ const CARD_FIELDS: { key: string; label: string }[] = [
   { key: "revenue", label: "Revenue collected" },
 ];
 
-function currentMonth() {
-  return new Date().toISOString().slice(0, 7);
-}
+import { localYearMonth } from "@/lib/date";
 
 function monthLabel(month: string) {
   const [y, m] = month.split("-").map(Number);
@@ -152,7 +150,7 @@ function DashboardView() {
   const [summary, setSummary] = useState<DashboardSummary | null>(null);
   const [perf, setPerf] = useState<DashboardPerformance | null>(null);
   const [targets, setTargets] = useState<TargetsList | null>(null);
-  const [month, setMonth] = useState(currentMonth());
+  const [month, setMonth] = useState(localYearMonth());
   const [error, setError] = useState<string | null>(null);
   const [actionError, setActionError] = useState<string | null>(null);
 

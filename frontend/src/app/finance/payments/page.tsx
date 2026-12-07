@@ -1,7 +1,8 @@
 "use client";
 
-import { useCallback, useEffect, useMemo, useState } from "react";
-import { api, type Booking, type Payment } from "@/lib/api";
+import { Suspense, useCallback, useEffect, useMemo, useState } from "react";
+import { useSearchParams } from "next/navigation";
+import { api, type Booking, type Payment, type PaymentSummary } from "@/lib/api";
 import { FINANCE_PORTAL, canWritePayments } from "@/lib/rbac";
 import { useAuth } from "@/lib/auth";
 import { Protected } from "@/components/Protected";
@@ -19,28 +20,41 @@ const STATUS_STYLE: Record<string, string> = {
 
 function ReceivablesView() {
   const { user } = useAuth();
+  const searchParams = useSearchParams();
+  const bookingIdParam = searchParams.get("bookingId") ?? "";
   const canWrite = canWritePayments(user?.role);
   const [rows, setRows] = useState<Payment[]>([]);
   const [bookings, setBookings] = useState<Booking[]>([]);
+  const [selectedBookingId, setSelectedBookingId] = useState(bookingIdParam);
+  const [summary, setSummary] = useState<PaymentSummary | null>(null);
   const [status, setStatus] = useState("");
   const [error, setError] = useState<string | null>(null);
   const [loading, setLoading] = useState(true);
   const [showForm, setShowForm] = useState(false);
 
+  useEffect(() => {
+    setSelectedBookingId(bookingIdParam);
+  }, [bookingIdParam]);
+
   const reload = useCallback(() => {
     setLoading(true);
     setError(null);
     Promise.all([
-      api.getPayments({ status: status || undefined }),
+      api.getPayments({
+        bookingId: selectedBookingId || undefined,
+        status: status || undefined,
+      }),
       api.getBookings().catch(() => [] as Booking[]),
+      selectedBookingId ? api.getPaymentSummary(selectedBookingId).catch(() => null) : Promise.resolve(null),
     ])
-      .then(([payments, book]) => {
+      .then(([payments, book, sum]) => {
         setRows(payments);
         setBookings(book);
+        setSummary(sum);
       })
       .catch((e: Error) => setError(e.message))
       .finally(() => setLoading(false));
-  }, [status]);
+  }, [selectedBookingId, status]);
 
   useEffect(() => {
     reload();
@@ -88,12 +102,24 @@ function ReceivablesView() {
       title="Receivables ledger"
       subtitle="Each line is a payment recorded on a CRM booking"
       actions={
-        <div className="flex items-center gap-2">
+        <div className="flex flex-wrap items-center gap-2">
           {canWrite && (
             <button type="button" onClick={() => setShowForm(true)} className="rounded-lg bg-slate-900 px-3 py-2 text-sm font-semibold text-white">
               Record a payment
             </button>
           )}
+          <select
+            value={selectedBookingId}
+            onChange={(e) => setSelectedBookingId(e.target.value)}
+            className="rounded-lg border border-slate-200 bg-white px-3 py-2 text-sm"
+          >
+            <option value="">All bookings</option>
+            {bookings.map((b) => (
+              <option key={b.id} value={b.id as string}>
+                {b.bookingRef} · {b.customerName || "Traveller"}
+              </option>
+            ))}
+          </select>
           <select
             value={status}
             onChange={(e) => setStatus(e.target.value)}
@@ -111,7 +137,14 @@ function ReceivablesView() {
     >
       {showForm && (
         <div className="mb-4">
-          <PaymentForm onSaved={() => { setShowForm(false); reload(); }} onClose={() => setShowForm(false)} />
+          <PaymentForm
+            bookingId={selectedBookingId || undefined}
+            onSaved={() => {
+              setShowForm(false);
+              reload();
+            }}
+            onClose={() => setShowForm(false)}
+          />
         </div>
       )}
       {error && (
@@ -120,11 +153,23 @@ function ReceivablesView() {
         </div>
       )}
 
-      <div className="mb-6 grid gap-4 md:grid-cols-3">
-        <KpiCard tone="good" label="In view · collected" value={inr(totals.collected)} />
-        <KpiCard tone="warn" label="In view · open" value={inr(totals.open)} />
-        <KpiCard tone="bad" label="In view · overdue" value={inr(totals.overdue)} />
-      </div>
+      {summary ? (
+        <div className="mb-6 grid gap-4 md:grid-cols-3">
+          <KpiCard tone="neutral" label="Booking net value" value={inr(Number(summary.netAmount ?? 0))} />
+          <KpiCard tone="good" label="Applied / collected" value={inr(Number(summary.appliedAmount ?? 0))} />
+          <KpiCard
+            tone={summary.hasOverdueLine ? "bad" : Number(summary.balanceAmount ?? 0) > 0 ? "warn" : "good"}
+            label="Balance due"
+            value={inr(Number(summary.balanceAmount ?? 0))}
+          />
+        </div>
+      ) : (
+        <div className="mb-6 grid gap-4 md:grid-cols-3">
+          <KpiCard tone="good" label="In view · collected" value={inr(totals.collected)} />
+          <KpiCard tone="warn" label="In view · open" value={inr(totals.open)} />
+          <KpiCard tone="bad" label="In view · overdue" value={inr(totals.overdue)} />
+        </div>
+      )}
 
       {loading && <p className="py-8 text-center text-sm text-slate-400">Loading…</p>}
       {!loading && rows.length === 0 && (
@@ -198,7 +243,12 @@ function ReceivablesView() {
           </thead>
           <tbody>
             {rows.map((p) => (
-              <tr key={p.id} className="border-b border-slate-50 hover:bg-slate-50/60">
+              <tr
+                key={p.id}
+                className={`border-b border-slate-50 hover:bg-slate-50/60 ${
+                  selectedBookingId && p.bookingId === selectedBookingId ? "bg-sky-50/40" : ""
+                }`}
+              >
                 <td className="px-4 py-3">
                   <div className="font-medium text-slate-800">{p.customerName || "Traveller"}</div>
                   <div className="text-xs text-slate-400">
@@ -251,7 +301,9 @@ function ReceivablesView() {
 export default function FinancePaymentsPage() {
   return (
     <Protected allowedRoles={FINANCE_PORTAL}>
-      <ReceivablesView />
+      <Suspense fallback={<p className="p-6 text-sm text-slate-400">Loading receivables…</p>}>
+        <ReceivablesView />
+      </Suspense>
     </Protected>
   );
 }

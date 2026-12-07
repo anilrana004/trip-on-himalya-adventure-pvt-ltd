@@ -3,18 +3,13 @@
 import { useCallback, useEffect, useState } from "react";
 import { api, type FinanceCashflow } from "@/lib/api";
 import { FINANCE_PORTAL } from "@/lib/rbac";
+import { localDateIso, localShiftedDateIso } from "@/lib/date";
 import { Protected } from "@/components/Protected";
 import { BarSeries, FinanceShell, KpiCard, Panel, inr } from "@/components/finance/FinanceShell";
 
-function daysAgo(n: number) {
-  const d = new Date();
-  d.setDate(d.getDate() - n);
-  return d.toISOString().slice(0, 10);
-}
-
 function CashflowView() {
-  const [from, setFrom] = useState(daysAgo(29));
-  const [to, setTo] = useState(new Date().toISOString().slice(0, 10));
+  const [from, setFrom] = useState(localShiftedDateIso(-29));
+  const [to, setTo] = useState(localDateIso());
   const [data, setData] = useState<FinanceCashflow | null>(null);
   const [error, setError] = useState<string | null>(null);
 

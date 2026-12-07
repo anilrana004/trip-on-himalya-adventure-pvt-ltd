@@ -75,14 +75,24 @@ export function BookingForm({ onSaved, onClose, presetLeadId }: BookingFormProps
       setTripDetail(null);
       return;
     }
+    const lead = leads.find((l) => l.id === selectedLead);
     api
       .getTrip(selectedTrip)
       .then((detail) => {
         setTripDetail(detail);
-        setSelectedBatch(detail.batches?.find((b) => b.status === "OPEN")?.id ?? "");
+        const open = (detail.batches ?? []).filter((b) => b.status === "OPEN");
+        const preferred =
+          lead?.preferredBatchId && open.some((b) => b.id === lead.preferredBatchId)
+            ? lead.preferredBatchId
+            : undefined;
+        setSelectedBatch((current) => {
+          if (preferred) return preferred;
+          if (current && open.some((b) => b.id === current)) return current;
+          return open[0]?.id ?? "";
+        });
       })
       .catch(() => setError("Could not load trip detail"));
-  }, [selectedTrip]);
+  }, [selectedTrip, selectedLead, leads]);
 
   useEffect(() => {
     const lead = leads.find((l) => l.id === selectedLead);

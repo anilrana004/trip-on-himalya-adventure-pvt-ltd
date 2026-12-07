@@ -50,6 +50,8 @@ consent_records, consent_suppressions,
                  accounts, account_commission_payables, invoices,
                  commission_plans, commission_tiers, account_commission_plans,
                  opportunities,
+                 finance_invoices, finance_invoice_lines, finance_expenses,
+                 finance_vendor_payouts, finance_budgets,
                  meta_leadgen_events, meta_api_call_log, meta_ad_accounts
                   RESTART IDENTITY CASCADE""");
         jdbcTemplate.update("DELETE FROM holidays");
