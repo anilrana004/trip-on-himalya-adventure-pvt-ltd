@@ -3,14 +3,17 @@ package com.securetravels.crm.dashboard;
 import com.securetravels.crm.common.security.CurrentUser;
 import com.securetravels.crm.dashboard.dto.DashboardSummaryResponse;
 import com.securetravels.crm.dashboard.dto.LeadHygieneResponse;
+import com.securetravels.crm.dashboard.dto.LeadJourneyResponse;
 import com.securetravels.crm.dashboard.dto.PerformanceResponse;
 import com.securetravels.crm.user.UserPrincipal;
+import org.springframework.format.annotation.DateTimeFormat;
 import org.springframework.security.access.prepost.PreAuthorize;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
 
+import java.time.LocalDate;
 import java.util.UUID;
 
 /**
@@ -23,9 +26,11 @@ import java.util.UUID;
 public class DashboardController {
 
     private final DashboardService service;
+    private final LeadJourneyService journey;
 
-    public DashboardController(DashboardService service) {
+    public DashboardController(DashboardService service, LeadJourneyService journey) {
         this.service = service;
+        this.journey = journey;
     }
 
     @GetMapping("/summary")
@@ -55,5 +60,21 @@ public class DashboardController {
             @RequestParam(required = false) UUID ownerId,
             @CurrentUser UserPrincipal caller) {
         return service.leadHygiene(ownerId, caller);
+    }
+
+    /**
+     * Lead-to-booking journey for leads created in [from, to] (IST days, default
+     * last 30): reached-stage funnel, speed to first contact, per-rep and
+     * per-source conversion, lost reasons, trend, and warm deals at risk.
+     * Managers see the team (or one owner); sales see their own book.
+     */
+    @GetMapping("/lead-journey")
+    @PreAuthorize("hasAnyRole('SALES', 'MANAGER', 'ADMIN', 'CEO')")
+    public LeadJourneyResponse leadJourney(
+            @RequestParam(required = false) @DateTimeFormat(iso = DateTimeFormat.ISO.DATE) LocalDate from,
+            @RequestParam(required = false) @DateTimeFormat(iso = DateTimeFormat.ISO.DATE) LocalDate to,
+            @RequestParam(required = false) UUID ownerId,
+            @CurrentUser UserPrincipal caller) {
+        return journey.journey(from, to, ownerId, caller);
     }
 }

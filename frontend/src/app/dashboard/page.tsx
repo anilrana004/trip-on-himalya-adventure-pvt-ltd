@@ -17,6 +17,7 @@ import { AppShell } from "@/components/AppShell";
 import { TravelOpsHome } from "@/components/dashboard/TravelOpsHome";
 import { WorkdayHours } from "@/components/dashboard/WorkdayHours";
 import { MySalaryCard } from "@/components/dashboard/MySalaryCard";
+import { LeadJourneyPanel } from "@/components/dashboard/LeadJourneyPanel";
 
 const CARD_FIELDS: { key: string; label: string }[] = [
   { key: "totalLeads", label: "Total leads" },
@@ -324,6 +325,10 @@ function DashboardView() {
                 </div>
               )}
             </section>
+
+            {(user?.role === "SALES" || user?.role === "MANAGER" || user?.role === "ADMIN" || user?.role === "CEO") && (
+              <LeadJourneyPanel canSeeTeam={user.role !== "SALES"} />
+            )}
 
             <section className="px-6 pb-2">
               <TravelOpsHome />

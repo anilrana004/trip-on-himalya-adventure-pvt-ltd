@@ -249,6 +249,97 @@ export type LeadHygiene = {
   feed: LeadHygieneUpdate[];
 };
 
+export type WorkQueueBucket = "FIRST_CALL_LATE" | "FIRST_CALL" | "OVERDUE" | "DUE_TODAY" | "NO_NEXT_STEP";
+export type WorkQueueItem = {
+  leadId: string;
+  customerName: string;
+  mobileNumber?: string | null;
+  status: string;
+  heat?: string | null;
+  source?: string | null;
+  destination?: string | null;
+  ownerId?: string | null;
+  ownerName?: string | null;
+  createdAt: string;
+  lastContactedAt?: string | null;
+  callCount: number;
+  dueAt?: string | null;
+  followUpNotes?: string | null;
+  travelDate?: string | null;
+  numPersons?: number | null;
+  bucket: WorkQueueBucket;
+};
+export type WorkQueue = {
+  scope: "SELF" | "TEAM" | "OWNER";
+  asOf: string;
+  counts: {
+    firstCallLate: number;
+    firstCall: number;
+    overdue: number;
+    dueToday: number;
+    noNextStep: number;
+    total: number;
+  };
+  items: WorkQueueItem[];
+};
+
+export type LeadJourneyRep = {
+  ownerId?: string | null;
+  fullName: string;
+  created: number;
+  contacted: number;
+  qualified: number;
+  quoted: number;
+  booked: number;
+  lost: number;
+  medianFirstContactMinutes?: number | null;
+  within60Min: number;
+  openNow: number;
+  noNextStepNow: number;
+  idle7dNow: number;
+};
+export type LeadJourney = {
+  scope: "SELF" | "TEAM" | "OWNER";
+  ownerId?: string | null;
+  from: string;
+  to: string;
+  granularity: "day" | "week";
+  asOf: string;
+  funnel: {
+    created: number;
+    contacted: number;
+    qualified: number;
+    quoted: number;
+    booked: number;
+    lost: number;
+    stillOpen: number;
+  };
+  speed: {
+    medianMinutes?: number | null;
+    p90Minutes?: number | null;
+    contacted: number;
+    within15Min: number;
+    within60Min: number;
+    neverContacted: number;
+  };
+  reps: LeadJourneyRep[];
+  sources: { source: string; created: number; contacted: number; qualified: number; booked: number; lost: number }[];
+  lostReasons: { reason: string; count: number }[];
+  trend: { date: string; created: number; calls: number; qualified: number; booked: number; lost: number }[];
+  atRisk: {
+    leadId: string;
+    customerName: string;
+    status: string;
+    source?: string | null;
+    ownerId?: string | null;
+    ownerName?: string | null;
+    lastTouchAt: string;
+    idleDays: number;
+    followUpAt?: string | null;
+    reason: string;
+  }[];
+};
+
 /** Company teams salary (finance pays; employee dashboard reads /me). */
 export type TeamsSalaryLine = {
   id?: string | null;
@@ -1827,6 +1918,12 @@ export const api = {
 
   getLeadHygiene: (ownerId?: string) =>
     request<LeadHygiene>(`/api/dashboard/lead-hygiene${qs({ ownerId })}`),
+
+  getLeadJourney: (params: { from?: string; to?: string; ownerId?: string } = {}) =>
+    request<LeadJourney>(`/api/dashboard/lead-journey${qs({ ...params })}`),
+
+  getWorkQueue: (params: { ownerId?: string; bucket?: WorkQueueBucket; limit?: number } = {}) =>
+    request<WorkQueue>(`/api/leads/work-queue${qs({ ...params })}`),
 
   getTargets: (month?: string) => request<TargetsList>(`/api/targets${qs({ month })}`),
 

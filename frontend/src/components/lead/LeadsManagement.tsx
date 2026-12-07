@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import Link from "next/link";
 import { useSearchParams } from "next/navigation";
 import {
@@ -8,17 +8,20 @@ import {
   type DashboardSummary,
   type EmailCampaignSummary,
   type Lead,
+  type LeadJourney,
   type LeadListParams,
-  type SalesFunnelData,
   type SalesUser,
   type Trip,
   type WhatsAppCampaignSummary,
+  type WorkQueueItem,
 } from "@/lib/api";
 import { useAuth } from "@/lib/auth";
 import { canDeleteLeads, canManageTeam, canWriteLeads } from "@/lib/rbac";
 import { followUpState, formatWhen } from "@/lib/leadWorkflow";
 import { LeadForm } from "@/components/lead/LeadForm";
 import { LeadDetailDrawer } from "@/components/lead/LeadDetailDrawer";
+import { WorkQueuePanel } from "@/components/lead/WorkQueuePanel";
+import { LeadTrendChart } from "@/components/dashboard/LeadJourneyPanel";
 import { LeadImportModal } from "@/components/lead/LeadImportModal";
 import { BulkEmailCampaignModal } from "@/components/lead/BulkEmailCampaignModal";
 import { BulkWhatsAppCampaignModal } from "@/components/lead/BulkWhatsAppCampaignModal";
@@ -79,7 +82,8 @@ function monthRange() {
   const now = new Date();
   const from = new Date(now.getFullYear(), now.getMonth(), 1);
   const to = new Date(now.getFullYear(), now.getMonth() + 1, 0);
-  const fmt = (d: Date) => d.toISOString().slice(0, 10);
+  const fmt = (d: Date) =>
+    `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
   return {
     from: fmt(from),
     to: fmt(to),
@@ -184,19 +188,25 @@ function FunnelBars({ stages }: { stages: { label: string; count: number; color:
   const max = Math.max(...stages.map((s) => s.count), 1);
   return (
     <div className="space-y-2.5">
-      {stages.map((s, i) => (
-        <div key={s.label} className="flex items-center gap-2">
-          <div className="w-[7.5rem] shrink-0 text-[11px] leading-snug text-slate-500">{s.label}</div>
-          <div className="h-6 min-w-0 flex-1 rounded bg-slate-100">
-            <div
-              className="flex h-6 items-center rounded px-2 text-[10px] font-semibold text-white"
-              style={{ width: `${Math.max(18, (s.count / max) * 100)}%`, background: s.color, opacity: 1 - i * 0.06 }}
-            >
-              {s.count.toLocaleString("en-IN")}
+      {stages.map((s, i) => {
+        const prev = i > 0 ? stages[i - 1].count : 0;
+        return (
+          <div key={s.label} className="flex items-center gap-2">
+            <div className="w-[6.5rem] shrink-0 text-[11px] leading-snug text-slate-500">{s.label}</div>
+            <div className="h-6 min-w-0 flex-1 rounded bg-slate-100">
+              <div
+                className="flex h-6 items-center rounded px-2 text-[10px] font-semibold text-white"
+                style={{ width: `${Math.max(18, (s.count / max) * 100)}%`, background: s.color, opacity: 1 - i * 0.06 }}
+              >
+                {s.count.toLocaleString("en-IN")}
+              </div>
+            </div>
+            <div className="w-10 shrink-0 text-right text-[10px] tabular-nums text-slate-400" title="Of the previous step">
+              {i > 0 && prev > 0 ? formatPct((s.count / prev) * 100) : ""}
             </div>
           </div>
-        </div>
-      ))}
+        );
+      })}
     </div>
   );
 }
@@ -218,7 +228,10 @@ export function LeadsManagement() {
   const [trips, setTrips] = useState<Trip[]>([]);
   const [salesUsers, setSalesUsers] = useState<SalesUser[]>([]);
   const [summary, setSummary] = useState<DashboardSummary | null>(null);
-  const [funnel, setFunnel] = useState<SalesFunnelData | null>(null);
+  const [journey, setJourney] = useState<LeadJourney | null>(null);
+  const [queueRun, setQueueRun] = useState<{ items: WorkQueueItem[]; index: number; worked: string[] } | null>(null);
+  const [queueRefresh, setQueueRefresh] = useState(0);
+  const [queueNotice, setQueueNotice] = useState<string | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [showForm, setShowForm] = useState(false);
@@ -280,8 +293,16 @@ export function LeadsManagement() {
     api.getTrips().then(setTrips).catch(() => setTrips([]));
     api.getSalesUsers().then(setSalesUsers).catch(() => setSalesUsers([]));
     api.getDashboardSummary("month").then(setSummary).catch(() => setSummary(null));
-    api.getSalesFunnel({ from: range.from, to: range.to }).then(setFunnel).catch(() => setFunnel(null));
-  }, [range.from, range.to]);
+  }, []);
+
+  const journeyOwner = canReassign && ownerFilter ? ownerFilter : undefined;
+  useEffect(() => {
+    const today = todayIso();
+    api
+      .getLeadJourney({ from: range.from, to: range.to < today ? range.to : today, ownerId: journeyOwner })
+      .then(setJourney)
+      .catch(() => setJourney(null));
+  }, [range.from, range.to, journeyOwner, queueRefresh]);
 
   useEffect(() => {
     function onKey(e: KeyboardEvent) {
@@ -376,7 +397,7 @@ export function LeadsManagement() {
   }, [leads, batchFilter]);
 
   const bySource = useMemo(() => {
-    const rows = funnel?.bySource ?? [];
+    const rows = journey?.sources ?? [];
     if (rows.length === 0) {
       const counts = new Map<string, number>();
       for (const l of leads) counts.set(l.source ?? "OTHER", (counts.get(l.source ?? "OTHER") ?? 0) + 1);
@@ -384,6 +405,7 @@ export function LeadsManagement() {
         key,
         label: SOURCE_LABEL[key] ?? key,
         value,
+        booked: 0,
         color: SOURCE_COLORS[key] ?? "#94a3b8",
       }));
     }
@@ -392,28 +414,33 @@ export function LeadsManagement() {
       return {
         key,
         label: SOURCE_LABEL[key] ?? key,
-        value: Number(r.leads ?? 0),
+        value: Number(r.created ?? 0),
+        booked: Number(r.booked ?? 0),
         color: SOURCE_COLORS[key] ?? "#94a3b8",
       };
     });
-  }, [funnel, leads]);
+  }, [journey, leads]);
 
+  /** Reached-stage funnel for leads created this month (a lead quoted then lost still counts as quoted). */
   const funnelStages = useMemo(() => {
-    const stages = funnel?.stages ?? [];
-    const colors = ["#0ea5e9", "#38bdf8", "#f97316", "#22c55e", "#8b5cf6", "#059669"];
-    if (stages.length > 0) {
-      return stages.map((s, i) => ({
-        label: STAGE_LABEL[String(s.code ?? "")] ?? String(s.label ?? s.code),
-        count: Number(s.reached ?? s.currentlyHere ?? 0),
-        color: colors[i % colors.length],
-      }));
+    const f = journey?.funnel;
+    const colors = ["#0ea5e9", "#38bdf8", "#f97316", "#8b5cf6", "#22c55e"];
+    if (f) {
+      return [
+        { label: "Created", count: f.created, status: "" },
+        { label: "Contacted", count: f.contacted, status: "" },
+        { label: STAGE_LABEL.INTERESTED, count: f.qualified, status: "INTERESTED" },
+        { label: STAGE_LABEL.QUOTATION_SENT, count: f.quoted, status: "QUOTATION_SENT" },
+        { label: STAGE_LABEL.BOOKING_CONFIRMED, count: f.booked, status: "BOOKING_CONFIRMED" },
+      ].map((s, i) => ({ ...s, color: colors[i] }));
     }
     return ["NEW", "INTERESTED", "QUOTATION_SENT", "BOOKING_CONFIRMED"].map((code, i) => ({
       label: STAGE_LABEL[code],
       count: leads.filter((l) => l.status === code).length,
+      status: code,
       color: colors[i],
     }));
-  }, [funnel, leads]);
+  }, [journey, leads]);
 
   const campaigns = useMemo(() => {
     const ranked = [...bySource].sort((a, b) => b.value - a.value).slice(0, 5);
@@ -421,17 +448,91 @@ export function LeadsManagement() {
     return ranked.map((r) => ({
       name: r.label,
       leads: r.value,
+      booked: r.booked,
       color: r.color,
       width: (r.value / max) * 100,
     }));
   }, [bySource]);
 
-  const funnelTotals = funnel?.totals as { leads?: number; booked?: number; overallConversionPct?: number } | undefined;
-  const totalLeads = Number(summary?.totalLeads ?? funnelTotals?.leads ?? total);
+  const totalLeads = Number(summary?.totalLeads ?? total);
   const newLeads = Number(summary?.newLeads ?? 0);
   const qualified = Number(summary?.interested ?? 0);
-  const booked = Number(summary?.bookingConfirmed ?? funnelTotals?.booked ?? 0);
-  const conv = totalLeads > 0 ? (booked / totalLeads) * 100 : Number(funnelTotals?.overallConversionPct ?? 0);
+  const booked = Number(summary?.bookingConfirmed ?? 0);
+  const conv = totalLeads > 0 ? (booked / totalLeads) * 100 : 0;
+
+  const startQueue = useCallback((items: WorkQueueItem[]) => {
+    if (!items.length) return;
+    setQueueNotice(null);
+    setQueueRun({ items, index: 0, worked: [] });
+    setSelectedId(items[0].leadId);
+  }, []);
+
+  const queueAutostarted = useRef(false);
+  useEffect(() => {
+    if (queueAutostarted.current || searchParams.get("queue") !== "start" || !canWrite) return;
+    queueAutostarted.current = true;
+    window.history.replaceState(null, "", "/leads");
+    api
+      .getWorkQueue({ limit: 200 })
+      .then((q) => {
+        if (q.items.length) startQueue(q.items);
+        else setQueueNotice("Your queue is clear. Nothing is waiting on a first call or a follow-up.");
+      })
+      .catch(() => undefined);
+  }, [searchParams, canWrite, startQueue]);
+
+  const finishQueue = useCallback((run: { items: WorkQueueItem[]; worked: string[] }) => {
+    setQueueRun(null);
+    setSelectedId(null);
+    setQueueRefresh((k) => k + 1);
+    setQueueNotice(
+      `Queue finished: ${run.worked.length} of ${run.items.length} lead${run.items.length === 1 ? "" : "s"} worked. ` +
+        "The queue below shows what is still waiting.",
+    );
+  }, []);
+
+  const moveQueue = useCallback(
+    (delta: number) => {
+      if (!queueRun) return;
+      const next = queueRun.index + delta;
+      if (next >= queueRun.items.length) {
+        finishQueue(queueRun);
+        return;
+      }
+      if (next < 0) return;
+      setQueueRun({ ...queueRun, index: next });
+      setSelectedId(queueRun.items[next].leadId);
+    },
+    [queueRun, finishQueue],
+  );
+
+  const openLead = useCallback((id: string) => {
+    setQueueRun(null);
+    setSelectedId(id);
+  }, []);
+
+  const onDrawerChanged = useCallback(() => {
+    void load();
+    setQueueRefresh((k) => k + 1);
+    setQueueRun((run) => {
+      if (!run) return run;
+      const id = run.items[run.index]?.leadId;
+      return id && !run.worked.includes(id) ? { ...run, worked: [...run.worked, id] } : run;
+    });
+  }, [load]);
+
+  const queueNav =
+    queueRun && selectedId === queueRun.items[queueRun.index]?.leadId
+      ? {
+          position: queueRun.index + 1,
+          total: queueRun.items.length,
+          worked: queueRun.worked.length,
+          item: queueRun.items[queueRun.index],
+          onPrev: queueRun.index > 0 ? () => moveQueue(-1) : undefined,
+          onNext: () => moveQueue(1),
+          onExit: () => finishQueue(queueRun),
+        }
+      : undefined;
   const revenue = Number(summary?.revenue ?? 0);
 
   const kpis = [
@@ -458,7 +559,7 @@ export function LeadsManagement() {
     {
       label: "Qualified Leads",
       value: qualified.toLocaleString("en-IN"),
-      note: "Status interested",
+      note: "In the Interested stage now",
       onClick: () => {
         setStatusFilter("INTERESTED");
         setPeriodAll(true);
@@ -605,6 +706,26 @@ export function LeadsManagement() {
             </div>
           )}
 
+          {queueNotice && (
+            <div className="flex items-start justify-between gap-3 rounded-xl border border-emerald-200 bg-emerald-50 px-3 py-2 text-xs text-emerald-900">
+              <span>{queueNotice}</span>
+              <button type="button" onClick={() => setQueueNotice(null)} className="font-semibold underline">
+                Dismiss
+              </button>
+            </div>
+          )}
+
+          {canWrite && (
+            <WorkQueuePanel
+              ownerId={canReassign ? ownerFilter || undefined : undefined}
+              isTeam={canReassign}
+              refreshKey={queueRefresh}
+              running={queueRun !== null}
+              onStart={startQueue}
+              onOpen={openLead}
+            />
+          )}
+
           <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-5">
             {kpis.map((k) => (
               <button
@@ -629,14 +750,30 @@ export function LeadsManagement() {
               {bySource.length ? <Donut slices={bySource} /> : <p className="text-xs text-slate-400">No leads in this view.</p>}
             </div>
             <div className="rounded-2xl border border-slate-200 bg-white p-4 shadow-sm">
-              <h3 className="mb-3 text-sm font-semibold text-slate-800">Leads Funnel</h3>
+              <h3 className="text-sm font-semibold text-slate-800">Leads Funnel</h3>
+              <p className="mb-3 text-[11px] text-slate-400">Leads created this month and how far they got</p>
               <FunnelBars stages={funnelStages} />
             </div>
             <div className="rounded-2xl border border-slate-200 bg-white p-4 shadow-sm">
-              <h3 className="mb-3 text-sm font-semibold text-slate-800">Lead Trend</h3>
-              <p className="text-xs leading-relaxed text-slate-400">
-                Daily history is not stored yet. The counts above are the current book.
+              <h3 className="text-sm font-semibold text-slate-800">Lead Trend</h3>
+              <p className="mb-3 text-[11px] text-slate-400">
+                New leads per day; green dot = booking. Click a day to list its leads.
               </p>
+              {journey ? (
+                <LeadTrendChart
+                  trend={journey.trend}
+                  granularity={journey.granularity}
+                  onPickDay={(day) => {
+                    setDayFilter(day);
+                    setAgeFilter("all");
+                    setPeriodAll(false);
+                    setShowFilters(true);
+                    setPage(0);
+                  }}
+                />
+              ) : (
+                <p className="text-xs text-slate-400">Loading trend…</p>
+              )}
             </div>
             <div className="rounded-2xl border border-slate-200 bg-white p-4 shadow-sm">
               <h3 className="mb-3 text-sm font-semibold text-slate-800">Top Performing Campaigns</h3>
@@ -646,7 +783,14 @@ export function LeadsManagement() {
                   <li key={c.name}>
                     <div className="mb-1 flex items-center justify-between gap-2 text-[11px]">
                       <span className="min-w-0 font-medium text-slate-700">{c.name}</span>
-                      <span className="shrink-0 text-slate-500">{c.leads} leads</span>
+                      <span className="shrink-0 text-slate-500">
+                        {c.leads} leads
+                        {c.booked > 0 && (
+                          <span className="ml-1 font-semibold text-emerald-700">
+                            · {c.booked} booked ({formatPct((c.booked / Math.max(1, c.leads)) * 100)})
+                          </span>
+                        )}
+                      </span>
                     </div>
                     <div className="h-1.5 rounded-full bg-slate-100">
                       <div className="h-1.5 rounded-full" style={{ width: `${c.width}%`, background: c.color }} />
@@ -907,7 +1051,7 @@ export function LeadsManagement() {
                   <button
                     key={`m-${id}`}
                     type="button"
-                    onClick={() => setSelectedId(id)}
+                    onClick={() => openLead(id)}
                     className="w-full rounded-2xl border border-slate-200 bg-white p-4 text-left shadow-sm"
                   >
                     <div className="flex items-start justify-between gap-3">
@@ -1009,7 +1153,7 @@ export function LeadsManagement() {
                     return (
                       <tr
                         key={id}
-                        onClick={() => setSelectedId(id)}
+                        onClick={() => openLead(id)}
                         className={`cursor-pointer border-t border-slate-50 hover:bg-sky-50/40 ${
                           selectedId === id ? "bg-sky-50/70" : ""
                         }`}
@@ -1105,7 +1249,7 @@ export function LeadsManagement() {
                             {status !== "LOST" && status !== "BOOKING_CONFIRMED" && (
                               <button
                                 type="button"
-                                onClick={() => setSelectedId(id)}
+                                onClick={() => openLead(id)}
                                 className="rounded-md bg-sky-600 px-2 py-1 text-[11px] font-semibold whitespace-nowrap text-white hover:bg-sky-700"
                               >
                                 Push Batch
@@ -1172,8 +1316,9 @@ export function LeadsManagement() {
           canWrite={canWrite}
           canReassign={canReassign}
           canDelete={canDelete}
-          onClose={() => setSelectedId(null)}
-          onChanged={load}
+          queue={queueNav}
+          onClose={() => (queueRun ? finishQueue(queueRun) : setSelectedId(null))}
+          onChanged={onDrawerChanged}
         />
       )}
 

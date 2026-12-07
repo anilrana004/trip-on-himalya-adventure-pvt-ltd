@@ -24,6 +24,7 @@ import com.securetravels.crm.lead.dto.LeadResponse;
 import com.securetravels.crm.lead.dto.LeadSourceSummary;
 import com.securetravels.crm.lead.dto.LeadStatusRequest;
 import com.securetravels.crm.lead.dto.LeadUpdateRequest;
+import com.securetravels.crm.lead.dto.LeadWorkQueueResponse;
 import com.securetravels.crm.booking.Booking;
 import com.securetravels.crm.booking.BookingRepository;
 import com.securetravels.crm.lead.dto.FollowUpActionRequest;
@@ -393,6 +394,125 @@ public class LeadService {
                 emptyToNull(search), pageable);
         return new PageImpl<>(result.getContent().stream().map(this::toResponse).toList(),
                 pageable, result.getTotalElements());
+    }
+
+    /** Must match FollowUpAutomation: 15 min SLA for paid/web/storefront, 5 min due + 1 h otherwise. */
+    private static final String HOT_SOURCES_SQL =
+            "'FACEBOOK_ADS','INSTAGRAM','GOOGLE_ADS','WEBSITE','STOREFRONT'";
+
+    private static final List<String> QUEUE_BUCKETS =
+            List.of("FIRST_CALL_LATE", "FIRST_CALL", "OVERDUE", "DUE_TODAY", "NO_NEXT_STEP");
+
+    /**
+     * Prioritised work queue for the caller's book (managers: team or one owner).
+     * Reads only {@code leads}; the buckets mirror the first-call SLA and the
+     * follow-up desk so the queue and the dashboard agree on what is late.
+     */
+    @Transactional(readOnly = true)
+    public LeadWorkQueueResponse workQueue(UUID ownerId, String bucket, int limit, UserPrincipal caller) {
+        boolean seesAll = SEES_ALL.contains(caller.role());
+        UUID scope = seesAll ? ownerId : caller.id();
+        String scopeLabel = seesAll ? (scope == null ? "TEAM" : "OWNER") : "SELF";
+        String onlyBucket = bucket == null || bucket.isBlank() ? null : bucket.trim().toUpperCase();
+        if (onlyBucket != null && !QUEUE_BUCKETS.contains(onlyBucket)) {
+            throw new BadRequestException("bucket must be one of " + QUEUE_BUCKETS);
+        }
+        int cap = Math.min(300, Math.max(1, limit));
+        java.sql.Timestamp endOfDay = java.sql.Timestamp.from(
+                LocalDate.now(IST).plusDays(1).atStartOfDay(IST).toInstant());
+
+        String base = """
+                WITH q AS (
+                  SELECT l.id, l.customer_name, l.mobile_number, l.status, l.heat, l.source, l.destination,
+                         l.owner_id, u.full_name AS owner_name, l.created_at, l.last_contacted_at,
+                         COALESCE(l.call_count, 0) AS call_count, l.follow_up_notes, l.travel_date, l.num_persons,
+                         COALESCE(l.follow_up_at,
+                                  CASE WHEN l.follow_up_date IS NOT NULL
+                                       THEN (l.follow_up_date + time '10:00') AT TIME ZONE 'Asia/Kolkata' END) AS fu_at,
+                         l.created_at + CASE WHEN l.source IN (%s) THEN interval '15 minutes'
+                                             ELSE interval '65 minutes' END AS first_call_due
+                    FROM leads l
+                    LEFT JOIN users u ON u.id = l.owner_id
+                   WHERE l.deleted_at IS NULL
+                     AND l.status IN ('NEW','INTERESTED','QUOTATION_SENT')
+                     AND (CAST(? AS uuid) IS NULL OR l.owner_id = CAST(? AS uuid))
+                ), b AS (
+                  SELECT q.*,
+                         CASE
+                           WHEN q.status = 'NEW' AND q.last_contacted_at IS NULL AND q.call_count = 0
+                                AND q.first_call_due < now() THEN 'FIRST_CALL_LATE'
+                           WHEN q.status = 'NEW' AND q.last_contacted_at IS NULL AND q.call_count = 0 THEN 'FIRST_CALL'
+                           WHEN q.fu_at IS NOT NULL AND q.fu_at < now() THEN 'OVERDUE'
+                           WHEN q.fu_at IS NOT NULL AND q.fu_at < CAST(? AS timestamptz) THEN 'DUE_TODAY'
+                           WHEN q.fu_at IS NULL THEN 'NO_NEXT_STEP'
+                         END AS bucket
+                    FROM q
+                )
+                """.formatted(HOT_SOURCES_SQL);
+
+        Map<String, Long> counts = new java.util.HashMap<>();
+        jdbc.query(base + " SELECT bucket, count(*) AS n FROM b WHERE bucket IS NOT NULL GROUP BY bucket",
+                rs -> { counts.put(rs.getString("bucket"), rs.getLong("n")); },
+                scope, scope, endOfDay);
+
+        String itemsSql = base + """
+                SELECT b.*,
+                       CASE b.bucket
+                         WHEN 'FIRST_CALL_LATE' THEN 0 WHEN 'FIRST_CALL' THEN 1 WHEN 'OVERDUE' THEN 2
+                         WHEN 'DUE_TODAY' THEN 3 ELSE 4 END AS bucket_rank,
+                       CASE b.status WHEN 'QUOTATION_SENT' THEN 0 WHEN 'INTERESTED' THEN 1 ELSE 2 END AS stage_rank
+                  FROM b
+                 WHERE b.bucket IS NOT NULL
+                   AND (CAST(? AS text) IS NULL OR b.bucket = CAST(? AS text))
+                 ORDER BY bucket_rank,
+                          CASE WHEN b.bucket = 'FIRST_CALL_LATE' THEN b.created_at END DESC NULLS LAST,
+                          CASE WHEN b.bucket = 'FIRST_CALL' THEN b.first_call_due END ASC NULLS LAST,
+                          stage_rank,
+                          CASE WHEN b.bucket IN ('OVERDUE','DUE_TODAY') THEN b.fu_at END ASC NULLS LAST,
+                          b.created_at DESC
+                 LIMIT ?
+                """;
+        List<LeadWorkQueueResponse.Item> items = jdbc.query(itemsSql,
+                (rs, i) -> {
+                    String bkt = rs.getString("bucket");
+                    java.sql.Timestamp due = bkt.startsWith("FIRST_CALL")
+                            ? rs.getTimestamp("first_call_due")
+                            : rs.getTimestamp("fu_at");
+                    java.sql.Timestamp last = rs.getTimestamp("last_contacted_at");
+                    java.sql.Date travel = rs.getDate("travel_date");
+                    Object persons = rs.getObject("num_persons");
+                    return new LeadWorkQueueResponse.Item(
+                            rs.getObject("id", UUID.class),
+                            rs.getString("customer_name"),
+                            rs.getString("mobile_number"),
+                            rs.getString("status"),
+                            rs.getString("heat"),
+                            rs.getString("source"),
+                            rs.getString("destination"),
+                            rs.getObject("owner_id", UUID.class),
+                            rs.getString("owner_name"),
+                            rs.getTimestamp("created_at").toInstant(),
+                            last == null ? null : last.toInstant(),
+                            rs.getInt("call_count"),
+                            due == null ? null : due.toInstant(),
+                            rs.getString("follow_up_notes"),
+                            travel == null ? null : travel.toLocalDate(),
+                            persons == null ? null : ((Number) persons).intValue(),
+                            bkt);
+                },
+                scope, scope, endOfDay, onlyBucket, onlyBucket, cap);
+
+        long late = counts.getOrDefault("FIRST_CALL_LATE", 0L);
+        long first = counts.getOrDefault("FIRST_CALL", 0L);
+        long overdue = counts.getOrDefault("OVERDUE", 0L);
+        long today = counts.getOrDefault("DUE_TODAY", 0L);
+        long none = counts.getOrDefault("NO_NEXT_STEP", 0L);
+        return new LeadWorkQueueResponse(
+                scopeLabel,
+                Instant.now(),
+                new LeadWorkQueueResponse.Counts(
+                        late, first, overdue, today, none, late + first + overdue + today + none),
+                items);
     }
 
     @Transactional(readOnly = true)

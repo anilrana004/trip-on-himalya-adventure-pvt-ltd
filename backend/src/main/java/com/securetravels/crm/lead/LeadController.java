@@ -9,6 +9,7 @@ import com.securetravels.crm.lead.dto.LeadResponse;
 import com.securetravels.crm.lead.dto.LeadSourceSummary;
 import com.securetravels.crm.lead.dto.LeadStatusRequest;
 import com.securetravels.crm.lead.dto.LeadUpdateRequest;
+import com.securetravels.crm.lead.dto.LeadWorkQueueResponse;
 import com.securetravels.crm.user.UserPrincipal;
 import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.security.SecurityRequirement;
@@ -99,6 +100,19 @@ public class LeadController {
             @RequestParam(required = false) UUID ownerId,
             @CurrentUser UserPrincipal caller) {
         return leadService.todayFollowUps(ownerId, caller);
+    }
+
+    @Operation(summary = "Prioritised work queue: late first calls, first calls, overdue, due today, no next step. "
+            + "Sales see their own book; managers see the team or one owner.",
+            security = @SecurityRequirement(name = "bearerAuth"))
+    @GetMapping(path = "/work-queue", produces = MediaType.APPLICATION_JSON_VALUE)
+    @PreAuthorize("hasAnyRole('SALES', 'MANAGER', 'ADMIN', 'CEO')")
+    public LeadWorkQueueResponse workQueue(
+            @RequestParam(required = false) UUID ownerId,
+            @RequestParam(required = false) String bucket,
+            @RequestParam(defaultValue = "100") int limit,
+            @CurrentUser UserPrincipal caller) {
+        return leadService.workQueue(ownerId, bucket, limit, caller);
     }
 
     @Operation(summary = "Mark the lead's scheduled follow-up completed (does not change lead stage)",

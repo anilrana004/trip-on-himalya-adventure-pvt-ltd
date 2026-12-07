@@ -1,14 +1,23 @@
 "use client";
 
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import Link from "next/link";
-import { api, formatApiError, type Lead, type LeadActivity, type SalesUser, type Trip } from "@/lib/api";
+import {
+  api,
+  formatApiError,
+  type Lead,
+  type LeadActivity,
+  type SalesUser,
+  type Trip,
+  type WorkQueueItem,
+} from "@/lib/api";
 import { useAuth } from "@/lib/auth";
 import { canManageCatalogue } from "@/lib/rbac";
 import { LeadActionCenter } from "@/components/lead/LeadActionCenter";
 import { LeadBatchMatchWidget } from "@/components/lead/LeadBatchMatchWidget";
 import { LeadTimeline } from "@/components/lead/LeadTimeline";
 import { LeadForm } from "@/components/lead/LeadForm";
+import { BUCKET_META, dueLabel } from "@/components/lead/WorkQueuePanel";
 import {
   STAGE_LABEL,
   STAGE_STYLE,
@@ -31,6 +40,16 @@ const HEAT_STYLE: Record<string, string> = {
 
 type Tab = "work" | "booking" | "timeline" | "notes";
 
+export type DrawerQueueNav = {
+  position: number;
+  total: number;
+  worked: number;
+  item: WorkQueueItem;
+  onPrev?: () => void;
+  onNext: () => void;
+  onExit: () => void;
+};
+
 type Props = {
   leadId: string;
   trips: Trip[];
@@ -38,9 +57,16 @@ type Props = {
   canWrite: boolean;
   canReassign?: boolean;
   canDelete?: boolean;
+  queue?: DrawerQueueNav;
   onClose: () => void;
   onChanged: () => void;
 };
+
+function isTypingTarget(target: EventTarget | null): boolean {
+  if (!(target instanceof HTMLElement)) return false;
+  const tag = target.tagName;
+  return tag === "INPUT" || tag === "TEXTAREA" || tag === "SELECT" || target.isContentEditable;
+}
 
 export function LeadDetailDrawer({
   leadId,
@@ -49,6 +75,7 @@ export function LeadDetailDrawer({
   canWrite,
   canReassign = false,
   canDelete = false,
+  queue,
   onClose,
   onChanged,
 }: Props) {
@@ -64,6 +91,8 @@ export function LeadDetailDrawer({
   const [notice, setNotice] = useState<string | null>(null);
   const [editing, setEditing] = useState(false);
   const [copied, setCopied] = useState(false);
+  const [workedHere, setWorkedHere] = useState(false);
+  const bodyRef = useRef<HTMLDivElement>(null);
 
   const loadActivity = useCallback(() => {
     api.getLeadActivity(leadId).then(setActivity).catch(() => setActivity([]));
@@ -73,6 +102,8 @@ export function LeadDetailDrawer({
     setError(null);
     setNotice(null);
     setTab("work");
+    setWorkedHere(false);
+    bodyRef.current?.scrollTo({ top: 0 });
     api
       .getLead(leadId)
       .then((l) => {
@@ -88,11 +119,30 @@ export function LeadDetailDrawer({
     (fresh: Lead) => {
       setLead(fresh);
       setOwnerId(fresh.ownerId ?? "");
+      setWorkedHere(true);
       loadActivity();
       onChanged();
     },
     [loadActivity, onChanged],
   );
+
+  const queueNext = queue?.onNext;
+  const queuePrev = queue?.onPrev;
+  useEffect(() => {
+    if (!queueNext) return;
+    function onKey(e: KeyboardEvent) {
+      if (e.ctrlKey || e.metaKey || e.altKey || isTypingTarget(e.target)) return;
+      if (e.key === "]") {
+        e.preventDefault();
+        queueNext?.();
+      } else if (e.key === "[" && queuePrev) {
+        e.preventDefault();
+        queuePrev();
+      }
+    }
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [queueNext, queuePrev]);
 
   const reload = useCallback(async () => {
     const fresh = await api.getLead(leadId);
@@ -177,6 +227,63 @@ export function LeadDetailDrawer({
 
   return (
     <aside className="fixed inset-0 z-30 flex w-full flex-col border-slate-200 bg-white shadow-xl md:static md:inset-auto md:max-w-md md:shrink-0 md:border-l">
+      {queue && (
+        <div className="bg-slate-900 px-4 py-2.5 text-white">
+          <div className="flex items-center justify-between gap-2 text-[11px]">
+            <span className="font-semibold">
+              Call queue · {queue.position} of {queue.total}
+              <span className="ml-1.5 font-normal text-slate-300">· {queue.worked} worked</span>
+            </span>
+            <button
+              type="button"
+              onClick={queue.onExit}
+              className="rounded px-1.5 py-0.5 text-slate-300 hover:bg-white/10 hover:text-white"
+            >
+              Exit queue
+            </button>
+          </div>
+          <div className="mt-1.5 h-1 rounded-full bg-white/15">
+            <div
+              className="h-1 rounded-full bg-emerald-400 transition-all"
+              style={{ width: `${Math.round((queue.position / Math.max(1, queue.total)) * 100)}%` }}
+            />
+          </div>
+          <div className="mt-2 flex items-center gap-2">
+            <span className={`rounded-full px-2 py-0.5 text-[10px] font-bold ${BUCKET_META[queue.item.bucket].chip}`}>
+              {BUCKET_META[queue.item.bucket].label}
+            </span>
+            <span className="min-w-0 flex-1 truncate text-[11px] text-slate-300">{dueLabel(queue.item)}</span>
+            <button
+              type="button"
+              disabled={!queue.onPrev}
+              onClick={queue.onPrev}
+              title="Previous lead ( [ )"
+              className="rounded-md bg-white/10 px-2 py-1 text-[11px] font-semibold hover:bg-white/20 disabled:opacity-30"
+            >
+              ‹
+            </button>
+            <button
+              type="button"
+              onClick={queue.onNext}
+              title="Next lead ( ] )"
+              className={`rounded-md px-3 py-1 text-[11px] font-bold ${
+                workedHere ? "bg-emerald-500 text-white hover:bg-emerald-400" : "bg-white/10 hover:bg-white/20"
+              }`}
+            >
+              {queue.position >= queue.total
+                ? workedHere
+                  ? "Finish ✓"
+                  : "Finish"
+                : workedHere
+                  ? "Next lead →"
+                  : "Skip →"}
+            </button>
+          </div>
+          {workedHere && (
+            <p className="mt-1.5 text-[11px] text-emerald-300">Saved on the lead. Press ] or Next for the next one.</p>
+          )}
+        </div>
+      )}
       <div className="border-b border-slate-100 px-4 pb-3 pt-4">
         <div className="flex items-start justify-between gap-3">
           <div className="flex min-w-0 items-center gap-3">
@@ -263,7 +370,7 @@ export function LeadDetailDrawer({
         ))}
       </div>
 
-      <div className="flex-1 overflow-y-auto px-4 py-4">
+      <div ref={bodyRef} className="flex-1 overflow-y-auto px-4 py-4">
         {error && <p className="mb-3 rounded-lg bg-rose-50 px-3 py-2 text-sm text-rose-700">{error}</p>}
         {notice && (
           <p className="mb-3 rounded-lg bg-emerald-50 px-3 py-2 text-xs text-emerald-800">{notice}</p>
