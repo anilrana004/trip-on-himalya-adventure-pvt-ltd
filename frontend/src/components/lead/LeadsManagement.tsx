@@ -9,15 +9,14 @@ import {
   type EmailCampaignSummary,
   type Lead,
   type LeadListParams,
-  type LeadStatusPayload,
   type SalesFunnelData,
   type SalesUser,
   type Trip,
   type WhatsAppCampaignSummary,
 } from "@/lib/api";
-import { pickLostReason } from "@/lib/lostReasons";
 import { useAuth } from "@/lib/auth";
 import { canDeleteLeads, canManageTeam, canWriteLeads } from "@/lib/rbac";
+import { followUpState, formatWhen } from "@/lib/leadWorkflow";
 import { LeadForm } from "@/components/lead/LeadForm";
 import { LeadDetailDrawer } from "@/components/lead/LeadDetailDrawer";
 import { LeadImportModal } from "@/components/lead/LeadImportModal";
@@ -375,20 +374,6 @@ export function LeadsManagement() {
       return true;
     });
   }, [leads, batchFilter]);
-
-  const handleStatusChange = useCallback(
-    async (id: string, payload: LeadStatusPayload) => {
-      let finalPayload = payload;
-      if (payload.status === "LOST" && !payload.lostReason) {
-        const reason = await pickLostReason();
-        if (!reason) return;
-        finalPayload = { status: "LOST", lostReason: reason };
-      }
-      await api.updateLeadStatus(id, finalPayload);
-      await load();
-    },
-    [load],
-  );
 
   const bySource = useMemo(() => {
     const rows = funnel?.bySource ?? [];
@@ -1093,14 +1078,27 @@ export function LeadsManagement() {
                           <div className="text-slate-400">{lead.lastContactedAt ? "Contacted" : "Updated"}</div>
                         </td>
                         <td className="px-3 py-3 align-middle text-xs text-slate-600">
-                          {lead.followUpDate ? (
-                            <>
-                              <div className="font-medium whitespace-nowrap">{lead.followUpDate}</div>
-                              <div className="text-slate-400">Scheduled</div>
-                            </>
-                          ) : (
-                            "—"
-                          )}
+                          {(() => {
+                            if (status === "LOST" || status === "BOOKING_CONFIRMED") {
+                              return <span className="text-slate-400">Closed</span>;
+                            }
+                            const fu = followUpState(lead);
+                            if (fu.kind === "none") return <span className="font-medium text-amber-700">None set</span>;
+                            return (
+                              <>
+                                <div
+                                  className={`font-medium whitespace-nowrap ${
+                                    fu.kind === "overdue" ? "text-rose-700" : fu.kind === "today" ? "text-amber-700" : ""
+                                  }`}
+                                >
+                                  {formatWhen(fu.at)}
+                                </div>
+                                <div className="text-slate-400">
+                                  {fu.kind === "overdue" ? fu.label : fu.kind === "today" ? "Due today" : "Scheduled"}
+                                </div>
+                              </>
+                            );
+                          })()}
                         </td>
                         <td className="px-3 py-3 align-middle" onClick={(e) => e.stopPropagation()}>
                           <div className="flex flex-wrap gap-1">
@@ -1176,7 +1174,6 @@ export function LeadsManagement() {
           canDelete={canDelete}
           onClose={() => setSelectedId(null)}
           onChanged={load}
-          onStatusChange={handleStatusChange}
         />
       )}
 

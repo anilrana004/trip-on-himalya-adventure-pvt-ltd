@@ -3,69 +3,25 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
 import Link from "next/link";
 import { useParams } from "next/navigation";
-import { api, ApiClientError, type Lead, type LeadActivity, type LeadStatusPayload, type Trip } from "@/lib/api";
-import { LOST_REASON_LABEL, pickLostReason } from "@/lib/lostReasons";
+import { api, ApiClientError, type Lead, type LeadActivity, type Trip } from "@/lib/api";
+import { LOST_REASON_LABEL } from "@/lib/lostReasons";
 import { useAuth } from "@/lib/auth";
 import { canManageCatalogue, canWriteLeads, SALES_DESK } from "@/lib/rbac";
+import { STAGE_LABEL, STAGE_STYLE, SOURCE_LABEL } from "@/lib/leadUi";
+import { decodeEntities } from "@/lib/leadWorkflow";
 import { Protected } from "@/components/Protected";
 import { AppShell } from "@/components/AppShell";
 import { LeadForm } from "@/components/lead/LeadForm";
 import { FollowUpPanel } from "@/components/lead/FollowUpPanel";
+import { LeadActionCenter } from "@/components/lead/LeadActionCenter";
 import { LeadBatchMatchWidget } from "@/components/lead/LeadBatchMatchWidget";
+import { LeadTimeline } from "@/components/lead/LeadTimeline";
 
 const HEAT_STYLE: Record<string, string> = {
   HOT: "bg-red-100 text-red-700",
   WARM: "bg-amber-100 text-amber-700",
   COLD: "bg-slate-100 text-slate-500",
 };
-const STATUS_STYLE: Record<string, string> = {
-  NEW: "bg-blue-100 text-blue-700",
-  INTERESTED: "bg-violet-100 text-violet-700",
-  QUOTATION_SENT: "bg-cyan-100 text-cyan-700",
-  BOOKING_CONFIRMED: "bg-emerald-100 text-emerald-700",
-  LOST: "bg-rose-100 text-rose-700",
-};
-const STATUSES = ["NEW", "INTERESTED", "QUOTATION_SENT", "BOOKING_CONFIRMED", "LOST"];
-
-function ActionDot({ action }: { action?: LeadActivity["action"] }) {
-  const cls =
-    action === "STATUS_CHANGE"
-      ? "bg-violet-500"
-      : action === "CREATE"
-        ? "bg-emerald-500"
-        : "bg-slate-400";
-  return <span className={`mt-1.5 h-2.5 w-2.5 shrink-0 rounded-full ${cls}`} />;
-}
-
-function TimelineEntry({ entry }: { entry: LeadActivity }) {
-  const desc =
-    entry.field === "note"
-      ? `Note: ${entry.newValue}`
-      : entry.field === "lost_reason"
-        ? `Lost reason: ${entry.oldValue ?? "—"} → ${entry.newValue ?? "—"}`
-        : entry.field === "new_trip_interest" || entry.field === "lead"
-          ? `Lead created (${entry.newValue})`
-          : entry.field
-            ? `${entry.field}: ${entry.oldValue ?? "—"} → ${entry.newValue ?? "—"}`
-            : entry.action ?? "";
-
-  return (
-    <li className="flex gap-3">
-      <div className="flex flex-col items-center">
-        <ActionDot action={entry.action} />
-      </div>
-      <div className="min-w-0 flex-1 pb-4">
-        <div className="text-sm text-slate-800">{desc}</div>
-        <div className="mt-0.5 flex items-center gap-2 text-xs text-slate-400">
-          <span>{entry.actorName ?? "System"}</span>
-          <span>·</span>
-          <span>{entry.createdAt ? new Date(entry.createdAt).toLocaleString() : ""}</span>
-          <span className="rounded bg-slate-100 px-1">{entry.action}</span>
-        </div>
-      </div>
-    </li>
-  );
-}
 
 export default function LeadDetailPage() {
   const params = useParams<{ id: string }>();
@@ -110,24 +66,17 @@ export default function LeadDetailPage() {
 
   const trip = useMemo(() => (lead?.tripId ? tripsById.get(lead.tripId) : undefined), [lead, tripsById]);
 
-  const handleStatusChange = useCallback(
-    async (status: string) => {
-      if (!lead?.id) return;
-      try {
-        const payload: LeadStatusPayload = { status: status as LeadStatusPayload["status"] };
-        if (status === "LOST") {
-          const reason = await pickLostReason(lead.lostReason ?? null);
-          if (!reason) return;
-          payload.lostReason = reason;
-        }
-        await api.updateLeadStatus(lead.id, payload);
-        await load();
-      } catch (err) {
-        window.alert(err instanceof Error ? err.message : "Could not update status");
-      }
+  const applyFresh = useCallback(
+    (fresh: Lead) => {
+      setLead(fresh);
+      api.getLeadActivity(id).then(setActivity).catch(() => undefined);
     },
-    [lead, load],
+    [id],
   );
+
+  const scrollToBooking = useCallback(() => {
+    document.getElementById("lead-booking")?.scrollIntoView({ behavior: "smooth", block: "start" });
+  }, []);
 
   if (loading && !lead) return <Shell>Loading lead…</Shell>;
   if (error && !lead) return <Shell>{error}</Shell>;
@@ -146,10 +95,10 @@ export default function LeadDetailPage() {
 
           <div className="mt-3 mb-6 flex flex-col gap-4 sm:flex-row sm:items-start sm:justify-between">
             <div>
-              <h1 className="text-xl font-semibold text-slate-900">{lead.customerName}</h1>
+              <h1 className="text-xl font-semibold text-slate-900">{decodeEntities(lead.customerName)}</h1>
               <div className="mt-2 flex flex-wrap items-center gap-2">
-                <span className={`rounded-full px-2 py-0.5 text-xs font-semibold ${STATUS_STYLE[status] || ""}`}>
-                  {status}
+                <span className={`rounded-full px-2 py-0.5 text-xs font-semibold ${STAGE_STYLE[status] || ""}`}>
+                  {STAGE_LABEL[status] ?? status}
                 </span>
                 <span className={`rounded-full px-2 py-0.5 text-xs font-semibold ${HEAT_STYLE[heat] || ""}`}>
                   {heat}
@@ -168,15 +117,12 @@ export default function LeadDetailPage() {
             </div>
             {canWrite && (
               <div className="flex items-center gap-2">
-                <select
-                  value={status}
-                  onChange={(e) => handleStatusChange(e.target.value)}
-                  className="rounded-md border border-slate-300 px-3 py-2 text-sm outline-none focus:border-slate-900"
+                <a
+                  href={`tel:${lead.mobileNumber}`}
+                  className="rounded-md border border-slate-300 px-4 py-2 text-sm font-semibold text-slate-800 hover:bg-slate-50"
                 >
-                  {STATUSES.map((s) => (
-                    <option key={s} value={s}>{s}</option>
-                  ))}
-                </select>
+                  Call
+                </a>
                 <button
                   onClick={() => setEditing(true)}
                   className="rounded-md bg-slate-900 px-4 py-2 text-sm font-semibold text-white hover:bg-slate-800"
@@ -191,13 +137,21 @@ export default function LeadDetailPage() {
 
           <div className="grid gap-6 lg:grid-cols-3">
             <div className="lg:col-span-1 space-y-4">
+              <section className="rounded-xl border border-slate-200 bg-white p-4">
+                <LeadActionCenter
+                  lead={lead}
+                  canWrite={canWrite}
+                  onLeadChanged={applyFresh}
+                  onOpenBooking={scrollToBooking}
+                />
+              </section>
               <section className="rounded-xl border border-slate-200 bg-white p-5">
                 <h2 className="mb-4 text-sm font-semibold text-slate-900">Enquiry details</h2>
                 <dl className="grid grid-cols-2 gap-x-4 gap-y-3 text-sm">
                   <Field label="Mobile" value={lead.mobileNumber ?? "—"} />
                   <Field label="WhatsApp" value={lead.whatsappNumber ?? "—"} />
                   <Field label="Email" value={lead.email ?? "—"} />
-                  <Field label="Source" value={lead.source ?? "—"} />
+                  <Field label="Source" value={SOURCE_LABEL[lead.source ?? ""] ?? lead.source ?? "—"} />
                   <Field label="Destination" value={lead.destination ?? "—"} />
                   <Field label="Trip" value={trip?.name ?? "—"} />
                   <Field label="Travel date" value={lead.travelDate ?? "—"} />
@@ -223,7 +177,7 @@ export default function LeadDetailPage() {
                 {lead.remarks && (
                   <div className="mt-4 border-t border-slate-100 pt-3 text-sm text-slate-600">
                     <span className="text-xs font-medium text-slate-500">Remarks</span>
-                    <p className="mt-1 whitespace-pre-wrap">{lead.remarks}</p>
+                    <p className="mt-1 whitespace-pre-wrap">{decodeEntities(lead.remarks)}</p>
                   </div>
                 )}
                 <div className="mt-4 border-t border-slate-100 pt-3 text-xs text-slate-400">
@@ -234,27 +188,26 @@ export default function LeadDetailPage() {
             </div>
 
             <section className="lg:col-span-2 space-y-6">
-              <LeadBatchMatchWidget
-                lead={lead}
-                trips={[...tripsById.values()]}
-                canWrite={canWrite}
-                canCreateBatch={canCreateBatch}
-                onUpdated={load}
+              <div id="lead-booking" className="scroll-mt-4">
+                <LeadBatchMatchWidget
+                  lead={lead}
+                  trips={[...tripsById.values()]}
+                  canWrite={canWrite}
+                  canCreateBatch={canCreateBatch}
+                  onUpdated={load}
+                />
+              </div>
+
+              <FollowUpPanel
+                leadId={lead.id ?? id}
+                callCount={lead.callCount}
+                hideCallLogger
+                refreshKey={lead.updatedAt}
               />
 
-              <FollowUpPanel leadId={lead.id ?? id} callCount={lead.callCount} />
-
               <section className="rounded-xl border border-slate-200 bg-white p-5">
-                <h2 className="mb-4 text-sm font-semibold text-slate-900">Activity</h2>
-              {activity.length === 0 ? (
-                <p className="py-8 text-center text-sm text-slate-400">No activity recorded yet.</p>
-              ) : (
-                <ul className="divide-y divide-slate-100">
-                  {activity.map((entry) => (
-                    <TimelineEntry key={entry.id} entry={entry} />
-                  ))}
-                </ul>
-              )}
+                <h2 className="mb-4 text-sm font-semibold text-slate-900">Timeline</h2>
+                <LeadTimeline activity={activity} emptyText="No activity recorded yet." />
               </section>
             </section>
           </div>

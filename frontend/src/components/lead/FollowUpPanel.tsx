@@ -30,7 +30,17 @@ function lateBadge(t: Task): string | null {
   return null;
 }
 
-export function FollowUpPanel({ leadId, callCount }: { leadId: string; callCount?: number }) {
+export function FollowUpPanel({
+  leadId,
+  callCount,
+  hideCallLogger = false,
+  refreshKey,
+}: {
+  leadId: string;
+  callCount?: number;
+  hideCallLogger?: boolean;
+  refreshKey?: string | number;
+}) {
   const [tasks, setTasks] = useState<Task[]>([]);
   const [calls, setCalls] = useState<CallRow[]>([]);
   const [loading, setLoading] = useState(true);
@@ -58,7 +68,7 @@ export function FollowUpPanel({ leadId, callCount }: { leadId: string; callCount
 
   useEffect(() => {
     if (leadId) load();
-  }, [leadId, load]);
+  }, [leadId, load, refreshKey]);
 
   const complete = async (taskId: string) => {
     try {
@@ -99,6 +109,7 @@ export function FollowUpPanel({ leadId, callCount }: { leadId: string; callCount
         </button>
       </div>
 
+      {!hideCallLogger && (
       <div className="mb-4 rounded-lg border border-slate-100 bg-slate-50 p-3">
         <div className="mb-2 text-xs font-medium uppercase tracking-wide text-slate-400">Log a call</div>
         <div className="flex flex-wrap gap-2">
@@ -127,6 +138,7 @@ export function FollowUpPanel({ leadId, callCount }: { leadId: string; callCount
           </button>
         </div>
       </div>
+      )}
 
       {error && <p className="mb-3 rounded-md bg-red-50 px-3 py-2 text-xs text-red-700">{error}</p>}
       {loading ? (

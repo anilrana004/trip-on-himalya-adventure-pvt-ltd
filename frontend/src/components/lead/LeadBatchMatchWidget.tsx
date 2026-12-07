@@ -4,6 +4,7 @@ import { useCallback, useEffect, useState } from "react";
 import Link from "next/link";
 import {
   api,
+  ApiClientError,
   formatApiError,
   type BatchMatchOption,
   type Lead,
@@ -33,6 +34,7 @@ export function LeadBatchMatchWidget({
   const [busyKey, setBusyKey] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
+  const [unavailable, setUnavailable] = useState(false);
 
   const [editTripId, setEditTripId] = useState(lead.tripId ?? "");
   const [editTravelDate, setEditTravelDate] = useState(lead.travelDate ?? "");
@@ -60,8 +62,18 @@ export function LeadBatchMatchWidget({
     try {
       const res = await api.getLeadMatchingBatches(leadId);
       setData(res);
+      setUnavailable(false);
+      setError(null);
     } catch (err) {
-      setError(formatApiError(err, "Could not load matching departures"));
+      const routeMissing =
+        err instanceof ApiClientError &&
+        err.status === 404 &&
+        (!err.body.message || err.body.message === "No endpoint for this path");
+      if (routeMissing) {
+        setUnavailable(true);
+      } else {
+        setError(formatApiError(err, "Could not load matching departures"));
+      }
     } finally {
       setLoading(false);
     }
@@ -196,6 +208,24 @@ export function LeadBatchMatchWidget({
   const selectedTripObj = trips.find((t) => t.id === (editTripId || lead.tripId));
   const isCustomTrip = selectedTripObj?.bookingType === "CUSTOM_FIT";
 
+  if (unavailable) {
+    return (
+      <section className="rounded-xl border border-amber-200 bg-amber-50/70 p-3.5 text-xs text-amber-900">
+        <h3 className="font-bold uppercase tracking-wide">Departure matching is not live on this server</h3>
+        <p className="mt-1 text-[11px] text-amber-800">
+          The CRM server running here is an older build without batch matching. Ask an admin to redeploy the
+          backend. Until then, book this traveller from the full booking form.
+        </p>
+        <Link
+          href={`/bookings?leadId=${leadId}`}
+          className="mt-2 inline-block rounded-md bg-amber-700 px-2.5 py-1 text-[11px] font-semibold text-white hover:bg-amber-800"
+        >
+          Open full booking form →
+        </Link>
+      </section>
+    );
+  }
+
   return (
     <section className="rounded-xl border border-sky-200/80 bg-gradient-to-br from-sky-50/70 via-white to-emerald-50/40 p-3.5 shadow-sm">
       <div className="flex flex-wrap items-center justify-between gap-2">
@@ -224,7 +254,7 @@ export function LeadBatchMatchWidget({
               {lead.activeBookingStatus}
             </span>
           </div>
-          <Link href="/bookings" className="font-semibold text-emerald-800 hover:underline">
+          <Link href={`/bookings?leadId=${leadId}`} className="font-semibold text-emerald-800 hover:underline">
             Open booking →
           </Link>
         </div>
