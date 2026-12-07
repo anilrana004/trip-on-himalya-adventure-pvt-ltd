@@ -48,7 +48,8 @@ export function BookingForm({ onSaved, onClose, presetLeadId }: BookingFormProps
       .then((page) => {
         const candidates = page.content.filter(
           (l) =>
-            (l.status === "QUOTATION_SENT" || l.status === "INTERESTED") &&
+            l.status !== "BOOKING_CONFIRMED" &&
+            l.status !== "LOST" &&
             (user?.role === "SALES" ? l.ownerId === user.id : true)
         );
         setLeads(candidates);
@@ -87,10 +88,18 @@ export function BookingForm({ onSaved, onClose, presetLeadId }: BookingFormProps
     const lead = leads.find((l) => l.id === selectedLead);
     if (!lead) return;
     if (lead.tripId) setSelectedTrip(lead.tripId);
+    if (lead.preferredBatchId) setSelectedBatch(lead.preferredBatchId);
     if (lead.travelDate) setTravelDate(lead.travelDate);
-    if (lead.customerName) {
-      setRows((rs) => (rs[0]?.fullName ? rs : [{ ...rs[0], fullName: lead.customerName || "" }]));
-    }
+    const pax = Math.max(1, Number(lead.numPersons ?? 1));
+    setRows((rs) => {
+      const next = Array.from({ length: pax }, (_, i) =>
+        rs[i] ?? { fullName: i === 0 ? lead.customerName || "" : "", age: "", gender: "M", medical: false }
+      );
+      if (!next[0]?.fullName && lead.customerName) {
+        next[0] = { ...next[0], fullName: lead.customerName };
+      }
+      return next;
+    });
   }, [selectedLead, leads]);
 
   const isFixed = tripDetail?.bookingType === "FIXED_BATCH";

@@ -24,8 +24,23 @@ public record BatchResponse(
         UUID guideId,
         String guideName,
         String transportPlan,
-        Batch.Status status
+        Batch.Status status,
+        int minCapacity,
+        String baseCamp,
+        Batch.PermitStatus permitStatus,
+        Batch.ArrangementStatus hotelStatus,
+        Batch.ArrangementStatus transportStatus,
+        Batch.BriefingStatus briefingStatus
 ) {
+    public BatchResponse(
+            UUID id, UUID tripId, LocalDate departureDate, int maxCapacity, int seatsBooked,
+            int available, int fillPercent, CapacityColor capacityColor, UUID guideId,
+            String guideName, String transportPlan, Batch.Status status) {
+        this(id, tripId, departureDate, maxCapacity, seatsBooked, available, fillPercent,
+                capacityColor, guideId, guideName, transportPlan, status, 6, null,
+                Batch.PermitStatus.NOT_STARTED, Batch.ArrangementStatus.NOT_ARRANGED,
+                Batch.ArrangementStatus.NOT_ARRANGED, Batch.BriefingStatus.PENDING);
+    }
 
     /**
      * @param amberPercent configured scarcity threshold; also the AMBER cut-off
@@ -36,6 +51,8 @@ public record BatchResponse(
                 batch.getId(), tripId, batch.getDepartureDate(), batch.getMaxCapacity(),
                 batch.getSeatsBooked(), batch.seatsAvailable(), fill,
                 CapacityColor.of(fill, amberPercent),
-                batch.getGuideId(), guideName, batch.getTransportPlan(), batch.getStatus());
+                batch.getGuideId(), guideName, batch.getTransportPlan(), batch.getStatus(),
+                batch.getMinCapacity(), batch.getBaseCamp(), batch.getPermitStatus(),
+                batch.getHotelStatus(), batch.getTransportStatus(), batch.getBriefingStatus());
     }
 }

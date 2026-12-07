@@ -24,16 +24,20 @@ import com.securetravels.crm.lead.dto.LeadResponse;
 import com.securetravels.crm.lead.dto.LeadSourceSummary;
 import com.securetravels.crm.lead.dto.LeadStatusRequest;
 import com.securetravels.crm.lead.dto.LeadUpdateRequest;
+import com.securetravels.crm.booking.Booking;
 import com.securetravels.crm.booking.BookingRepository;
 import com.securetravels.crm.lead.dto.FollowUpActionRequest;
 import com.securetravels.crm.lead.dto.TodayFollowUpsResponse;
 import com.securetravels.crm.task.FollowUpAutomation;
 import com.securetravels.crm.task.Task;
 import com.securetravels.crm.task.TaskRepository;
+import com.securetravels.crm.trip.Batch;
+import com.securetravels.crm.trip.BatchRepository;
 import com.securetravels.crm.user.Role;
 import com.securetravels.crm.user.User;
 import com.securetravels.crm.user.UserPrincipal;
 import com.securetravels.crm.user.UserRepository;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.data.domain.Page;
 import org.springframework.data.domain.PageImpl;
 import org.springframework.data.domain.PageRequest;
@@ -85,6 +89,7 @@ public class LeadService {
     private final BookingRepository bookings;
     private final TaskRepository tasks;
     private final JdbcTemplate jdbc;
+    private final BatchRepository batches;
 
     public LeadService(LeadRepository leads, UserRepository users, Customer360Repository customers,
                        AuditLogRepository auditLogRepository, AuditService auditService,
@@ -93,6 +98,19 @@ public class LeadService {
                        AccountService accounts, OpportunityService opportunities,
                        LeadCallAttemptRepository callAttempts,
                        BookingRepository bookings, TaskRepository tasks, JdbcTemplate jdbc) {
+        this(leads, users, customers, auditLogRepository, auditService, scoringService,
+                automation, roundRobin, accounts, opportunities, callAttempts, bookings, tasks, jdbc, null);
+    }
+
+    @Autowired
+    public LeadService(LeadRepository leads, UserRepository users, Customer360Repository customers,
+                       AuditLogRepository auditLogRepository, AuditService auditService,
+                       LeadScoringService scoringService, FollowUpAutomation automation,
+                       com.securetravels.crm.webhook.RoundRobinService roundRobin,
+                       AccountService accounts, OpportunityService opportunities,
+                       LeadCallAttemptRepository callAttempts,
+                       BookingRepository bookings, TaskRepository tasks, JdbcTemplate jdbc,
+                       BatchRepository batches) {
         this.leads = leads;
         this.users = users;
         this.customers = customers;
@@ -107,6 +125,7 @@ public class LeadService {
         this.bookings = bookings;
         this.tasks = tasks;
         this.jdbc = jdbc;
+        this.batches = batches;
     }
 
     @Transactional
@@ -427,6 +446,29 @@ public class LeadService {
             }
         }
         auditChanged(lead, "remarks", lead.getRemarks(), request.remarks(), v -> lead.setRemarks(v));
+        if (Boolean.TRUE.equals(request.clearPreferredBatch())) {
+            if (lead.getPreferredBatchId() != null) {
+                auditService.record("LEAD", lead.getId(), AuditAction.UPDATE,
+                        "preferredBatchId", lead.getPreferredBatchId().toString(), null);
+                lead.setPreferredBatchId(null);
+            }
+        } else if (request.preferredBatchId() != null && !request.preferredBatchId().equals(lead.getPreferredBatchId())) {
+            if (batches != null) {
+                Batch batch = batches.findById(request.preferredBatchId())
+                        .orElseThrow(() -> new BadRequestException("preferredBatchId not found: " + request.preferredBatchId()));
+                auditService.record("LEAD", lead.getId(), AuditAction.UPDATE,
+                        "preferredBatchId", toStr(lead.getPreferredBatchId()), batch.getId().toString());
+                lead.setPreferredBatchId(batch.getId());
+            } else {
+                lead.setPreferredBatchId(request.preferredBatchId());
+            }
+        }
+        if (request.dateFlexibilityDays() != null && request.dateFlexibilityDays() != lead.getDateFlexibilityDays()) {
+            auditService.record("LEAD", lead.getId(), AuditAction.UPDATE,
+                    "dateFlexibilityDays", String.valueOf(lead.getDateFlexibilityDays()),
+                    String.valueOf(request.dateFlexibilityDays()));
+            lead.setDateFlexibilityDays(request.dateFlexibilityDays());
+        }
 
         // Rule-based scoring recomputes whenever enquiry fields change.
         if (request.accountId() != null) {
@@ -730,6 +772,10 @@ public class LeadService {
     private LeadResponse toResponse(Lead lead) {
         String ownerName = lead.getOwnerId() == null ? null
                 : users.findById(lead.getOwnerId()).map(User::getFullName).orElse(null);
+        LocalDate preferredBatchDate = (batches != null && lead.getPreferredBatchId() != null)
+                ? batches.findById(lead.getPreferredBatchId()).map(Batch::getDepartureDate).orElse(null)
+                : null;
+        Booking linkedBooking = resolveActiveBooking(lead.getId());
         return new LeadResponse(
                 lead.getId(), lead.getCustomerName(), lead.getMobileNumber(), lead.getWhatsappNumber(),
                 lead.getEmail(), lead.getSource(), lead.getDestination(), lead.getTripId(),
@@ -742,7 +788,23 @@ public class LeadService {
                 lead.isConsentGiven(), lead.getConsentScope(), lead.getConsentCapturedAt(),
                 lead.getLostReason(), lead.getDuplicateOfLeadId(), lead.getLastContactedAt(),
                 lead.getCallCount(),
-                lead.getCreatedAt(), lead.getUpdatedAt());
+                lead.getCreatedAt(), lead.getUpdatedAt(),
+                lead.getPreferredBatchId(),
+                preferredBatchDate,
+                lead.getDateFlexibilityDays(),
+                linkedBooking == null ? null : linkedBooking.getId(),
+                linkedBooking == null ? null : linkedBooking.getBookingRef(),
+                linkedBooking == null ? null : linkedBooking.getStatus().name());
+    }
+
+    private Booking resolveActiveBooking(UUID leadId) {
+        if (bookings == null || leadId == null) return null;
+        List<Booking> list = bookings.findByLeadIdOrderByCreatedAtDesc(leadId);
+        if (list == null || list.isEmpty()) return null;
+        return list.stream()
+                .filter(b -> b.getStatus() != Booking.Status.CANCELLED)
+                .findFirst()
+                .orElse(list.get(0));
     }
 
     private String emptyToNull(String value) {

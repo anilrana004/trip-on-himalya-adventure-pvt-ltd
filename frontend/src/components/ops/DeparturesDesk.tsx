@@ -9,6 +9,8 @@ const STATUS_LABEL: Record<string, string> = {
   CLOSED: "Closed",
   CANCELLED: "Cancelled",
   READY_FOR_DEPARTURE: "Ready to leave",
+  IN_PROGRESS: "On Trek",
+  COMPLETED: "Completed",
 };
 
 const HANDOFF_LABEL: Record<string, string> = {

@@ -7,6 +7,7 @@ import com.securetravels.crm.accounts.AccountService;
 import com.securetravels.crm.booking.dto.BookingCreateRequest;
 import com.securetravels.crm.booking.dto.BookingResponse;
 import com.securetravels.crm.booking.dto.BookingStatusRequest;
+import com.securetravels.crm.booking.dto.BookingTransferBatchRequest;
 import com.securetravels.crm.booking.dto.TravellerInput;
 import com.securetravels.crm.booking.dto.TravellerResponse;
 import com.securetravels.crm.common.audit.AuditAction;
@@ -26,9 +27,15 @@ import com.securetravels.crm.lead.LeadRepository;
 import com.securetravels.crm.lead.LeadService;
 import com.securetravels.crm.lead.dto.LeadStatusRequest;
 import com.securetravels.crm.payment.PaymentService;
+import com.securetravels.crm.operations.OperationsHandoff;
+import com.securetravels.crm.operations.OperationsHandoffRepository;
 import com.securetravels.crm.operations.OperationsService;
+import com.securetravels.crm.notification.Notification;
+import com.securetravels.crm.notification.NotificationRepository;
 import com.securetravels.crm.trip.Batch;
 import com.securetravels.crm.trip.BatchRepository;
+import com.securetravels.crm.trip.BatchWaitlist;
+import com.securetravels.crm.trip.BatchWaitlistRepository;
 import com.securetravels.crm.trip.BookingType;
 import com.securetravels.crm.automation.event.AutomationEventShadow;
 import com.securetravels.crm.trip.CapacityAlertService;
@@ -95,6 +102,9 @@ public class BookingService {
     private final AppProperties appProperties;
     private final org.springframework.context.ApplicationEventPublisher events;
     private final AutomationEventShadow eventShadow;
+    private final OperationsHandoffRepository handoffs;
+    private final BatchWaitlistRepository waitlists;
+    private final NotificationRepository notifications;
 
     public BookingService(BookingRepository bookings, TravellerRepository travellers,
                           SeatHoldRepository seatHolds, BatchRepository batches, TripRepository trips,
@@ -106,7 +116,10 @@ public class BookingService {
                           AccountService accounts, AccountCommissionPayableService commissionPayables,
                           AccountInvoiceService invoices, AppProperties appProperties,
                           org.springframework.context.ApplicationEventPublisher events,
-                          AutomationEventShadow eventShadow) {
+                          AutomationEventShadow eventShadow,
+                          OperationsHandoffRepository handoffs,
+                          BatchWaitlistRepository waitlists,
+                          NotificationRepository notifications) {
         this.bookings = bookings;
         this.travellers = travellers;
         this.seatHolds = seatHolds;
@@ -129,6 +142,9 @@ public class BookingService {
         this.appProperties = appProperties;
         this.events = events;
         this.eventShadow = eventShadow;
+        this.handoffs = handoffs;
+        this.waitlists = waitlists;
+        this.notifications = notifications;
     }
 
     @Transactional
@@ -221,7 +237,11 @@ public class BookingService {
 
     @Transactional
     public BookingResponse updateStatus(UUID id, BookingStatusRequest request, UserPrincipal caller) {
-        requireRole(caller.role(), Role.SALES, Role.MANAGER, Role.ADMIN, Role.CEO);
+        if (request.status() == Booking.Status.COMPLETED) {
+            requireRole(caller.role(), Role.SALES, Role.OPS, Role.MANAGER, Role.ADMIN, Role.CEO);
+        } else {
+            requireRole(caller.role(), Role.SALES, Role.MANAGER, Role.ADMIN, Role.CEO);
+        }
 
         Booking booking = getBooking(id);
         assertCanWrite(booking, caller);
@@ -235,7 +255,133 @@ public class BookingService {
         return toResponse(booking);
     }
 
-    // ------------------------------------------------------------------ status transitions
+    @Transactional
+    public BookingResponse transferBatch(UUID bookingId, BookingTransferBatchRequest request, UserPrincipal caller) {
+        requireRole(caller.role(), Role.SALES, Role.MANAGER, Role.ADMIN, Role.CEO);
+
+        Booking booking = getBooking(bookingId);
+        assertCanWrite(booking, caller);
+        if (booking.getBookingType() != BookingType.FIXED_BATCH || booking.getBatchId() == null) {
+            throw new BadRequestException("Only FIXED_BATCH bookings can be transferred between batches");
+        }
+        if (booking.getStatus() != Booking.Status.QUOTATION && booking.getStatus() != Booking.Status.CONFIRMED) {
+            throw new ConflictException("Only QUOTATION or CONFIRMED bookings can be transferred (now " + booking.getStatus() + ")");
+        }
+        UUID sourceBatchId = booking.getBatchId();
+        UUID targetBatchId = request.targetBatchId();
+        if (sourceBatchId.equals(targetBatchId)) {
+            throw new BadRequestException("Booking is already on this departure batch");
+        }
+
+        // Deterministic lock order avoids cross-thread deadlocks on concurrent swaps.
+        Batch firstLock = batches.findWithLockById(sourceBatchId.compareTo(targetBatchId) < 0 ? sourceBatchId : targetBatchId)
+                .orElseThrow(() -> new NotFoundException("Batch not found"));
+        Batch secondLock = batches.findWithLockById(sourceBatchId.compareTo(targetBatchId) < 0 ? targetBatchId : sourceBatchId)
+                .orElseThrow(() -> new NotFoundException("Batch not found"));
+        Batch sourceBatch = firstLock.getId().equals(sourceBatchId) ? firstLock : secondLock;
+        Batch targetBatch = firstLock.getId().equals(targetBatchId) ? firstLock : secondLock;
+
+        if (targetBatch.getStatus() != Batch.Status.OPEN) {
+            throw new BadRequestException("Target batch is not open for bookings (status: " + targetBatch.getStatus() + ")");
+        }
+        if (targetBatch.seatsAvailable() < booking.getNumTravellers()) {
+            throw new BadRequestException("Only " + targetBatch.seatsAvailable()
+                    + " seats available on target batch (need " + booking.getNumTravellers() + ")");
+        }
+
+        Trip targetTrip = trips.findById(targetBatch.getTripId())
+                .orElseThrow(() -> new NotFoundException("Target trip not found: " + targetBatch.getTripId()));
+        boolean tripChanged = !targetBatch.getTripId().equals(booking.getTripId());
+        if (tripChanged) {
+            if (!Boolean.TRUE.equals(request.switchTrip())) {
+                throw new BadRequestException("Target batch belongs to another trek; set switchTrip=true to change packages");
+            }
+            if (targetTrip.getBookingType() != Trip.BookingType.FIXED_BATCH) {
+                throw new BadRequestException("Target trip must be FIXED_BATCH");
+            }
+            BigDecimal nextTotal = (targetTrip.getBaseCost() == null ? BigDecimal.ZERO : targetTrip.getBaseCost())
+                    .multiply(BigDecimal.valueOf(booking.getNumTravellers()));
+            if (booking.getDiscountAmount() != null && booking.getDiscountAmount().compareTo(nextTotal) > 0) {
+                throw new BadRequestException("Existing discount exceeds new package total (" + nextTotal + ")");
+            }
+            auditService.record("BOOKING", booking.getId(), AuditAction.UPDATE, "trip_id",
+                    booking.getTripId().toString(), targetTrip.getId().toString());
+            booking.setTripId(targetTrip.getId());
+            booking.setTotalAmount(nextTotal);
+        }
+
+        // Release active holds from sourceBatch.
+        boolean sourceWasFull = sourceBatch.seatsAvailable() == 0;
+        List<SeatHold> activeHolds = seatHolds.findByBookingIdAndStatusIn(booking.getId(),
+                List.of(SeatHold.Status.HELD, SeatHold.Status.CONFIRMED));
+        int released = activeHolds.stream().mapToInt(SeatHold::getNumSeats).sum();
+        activeHolds.forEach(h -> h.mark(SeatHold.Status.RELEASED));
+        seatHolds.saveAll(activeHolds);
+
+        if (released > 0) {
+            sourceBatch.setSeatsBooked(Math.max(0, sourceBatch.getSeatsBooked() - released));
+        }
+        if (sourceWasFull && sourceBatch.getStatus() == Batch.Status.CLOSED && sourceBatch.seatsAvailable() > 0) {
+            sourceBatch.setStatus(Batch.Status.OPEN);
+            auditService.statusChange("BATCH", sourceBatch.getId(), "status", "CLOSED", "OPEN");
+        }
+        batches.save(sourceBatch);
+
+        // Allocate fresh hold on targetBatch matching booking's current status.
+        SeatHold newHold = new SeatHold(targetBatch.getId(), booking.getNumTravellers(),
+                Instant.now().plus(HOLD_HOURS, ChronoUnit.HOURS));
+        if (booking.getStatus() == Booking.Status.CONFIRMED) {
+            newHold.confirm(booking.getId());
+        } else {
+            newHold.assignToBooking(booking.getId());
+        }
+        seatHolds.save(newHold);
+
+        targetBatch.setSeatsBooked(targetBatch.getSeatsBooked() + booking.getNumTravellers());
+        capacityAlerts.onSeatsBooked(targetBatch, targetTrip);
+        if (targetBatch.getStatus() == Batch.Status.OPEN && targetBatch.seatsAvailable() == 0) {
+            targetBatch.setStatus(Batch.Status.CLOSED);
+            auditService.statusChange("BATCH", targetBatch.getId(), "status", "OPEN", "CLOSED");
+        }
+        batches.save(targetBatch);
+
+        LocalDate oldDate = booking.getTravelDate();
+        booking.setBatchId(targetBatch.getId());
+        booking.setTravelDate(targetBatch.getDepartureDate());
+        bookings.save(booking);
+
+        auditService.record("BOOKING", booking.getId(), AuditAction.UPDATE, "batch_id",
+                sourceBatch.getId().toString(), targetBatch.getId().toString());
+        if (oldDate != null && !oldDate.equals(targetBatch.getDepartureDate())) {
+            auditService.record("BOOKING", booking.getId(), AuditAction.UPDATE, "travel_date",
+                    oldDate.toString(), targetBatch.getDepartureDate().toString());
+        }
+        if (request.reason() != null && !request.reason().isBlank()) {
+            auditService.record("BOOKING", booking.getId(), AuditAction.UPDATE, "batch_transfer_reason",
+                    null, XssSanitizer.text(request.reason().trim()));
+        }
+
+        handoffs.findByBookingId(booking.getId()).ifPresent(h -> {
+            h.setBatchId(targetBatch.getId());
+            h.setTravelDate(targetBatch.getDepartureDate());
+            if (targetBatch.getGuideId() != null) {
+                h.setGuideId(targetBatch.getGuideId());
+            }
+            handoffs.save(h);
+        });
+
+        if (booking.getLeadId() != null) {
+            leads.findById(booking.getLeadId()).ifPresent(lead -> {
+                lead.setPreferredBatchId(targetBatch.getId());
+                lead.setTravelDate(targetBatch.getDepartureDate());
+                lead.setTripId(targetTrip.getId());
+                leads.save(lead);
+            });
+        }
+
+        notifyWaitlistSeatsOpened(sourceBatch);
+        return toResponse(booking);
+    }
 
     private void confirm(Booking booking, String note, UserPrincipal caller) {
         if (booking.getStatus() != Booking.Status.QUOTATION) {
@@ -263,10 +409,22 @@ public class BookingService {
         if (booking.getLeadId() != null) {
             Lead lead = leads.findById(booking.getLeadId()).orElse(null);
             if (lead != null) {
+                String statusNote = note == null ? null : XssSanitizer.text(note.trim());
+                if (lead.getStatus() == Lead.Status.NEW || lead.getStatus() == Lead.Status.INTERESTED) {
+                    leadService.updateStatus(lead.getId(),
+                            new LeadStatusRequest(Lead.Status.QUOTATION_SENT, null,
+                                    "Booking " + booking.getBookingRef() + " confirmed"), caller);
+                    lead = leads.findById(lead.getId()).orElse(lead);
+                }
                 if (lead.getStatus() == Lead.Status.QUOTATION_SENT) {
                     leadService.updateStatus(lead.getId(),
-                            new LeadStatusRequest(Lead.Status.BOOKING_CONFIRMED, null,
-                                    note == null ? null : XssSanitizer.text(note.trim())), caller);
+                            new LeadStatusRequest(Lead.Status.BOOKING_CONFIRMED, null, statusNote), caller);
+                    lead = leads.findById(lead.getId()).orElse(lead);
+                }
+                if (booking.getBatchId() != null && !booking.getBatchId().equals(lead.getPreferredBatchId())) {
+                    lead.setPreferredBatchId(booking.getBatchId());
+                    lead.setTravelDate(booking.getTravelDate());
+                    leads.save(lead);
                 }
                 // Snapshot revenue attribution to the lead's owner while the booking
                 // is confirmed, in the same transaction. Deriving it later from
@@ -400,6 +558,24 @@ public class BookingService {
             auditService.statusChange("BATCH", batch.getId(), "status", "CLOSED", "OPEN");
         }
         batches.save(batch);
+        notifyWaitlistSeatsOpened(batch);
+    }
+
+    private void notifyWaitlistSeatsOpened(Batch batch) {
+        if (batch.seatsAvailable() <= 0 || waitlists == null || notifications == null) return;
+        List<BatchWaitlist> waiting = waitlists.findByBatchIdAndStatusInOrderByPriorityScoreDescCreatedAtAsc(
+                batch.getId(), List.of(BatchWaitlist.Status.WAITING));
+        long fitCount = waiting.stream().filter(w -> w.getNumSeats() <= batch.seatsAvailable()).count();
+        if (fitCount == 0) return;
+
+        String tripName = trips.findById(batch.getTripId()).map(Trip::getName).orElse("Trip");
+        String title = "Waitlist seat ready: " + tripName + " " + batch.getDepartureDate();
+        String body = batch.seatsAvailable() + " seat(s) now open on " + tripName + " ("
+                + batch.getDepartureDate() + "). " + fitCount + " waitlisted party(ies) can be promoted.";
+        users.findFirstByRoleOrderByCreatedAtAsc(Role.MANAGER)
+                .or(() -> users.findFirstByRoleOrderByCreatedAtAsc(Role.OPS))
+                .ifPresent(target -> notifications.save(
+                        new Notification(target.getId(), Notification.Channel.IN_APP, title, body, "/batches")));
     }
 
     private void complete(Booking booking) {
@@ -425,8 +601,10 @@ public class BookingService {
         if (!batch.getTripId().equals(trip.getId())) {
             throw new BadRequestException("Batch does not belong to this trip");
         }
-        if (batch.getStatus() == Batch.Status.CANCELLED) {
-            throw new BadRequestException("Cannot book a cancelled batch");
+        if (batch.getStatus() == Batch.Status.CANCELLED
+                || batch.getStatus() == Batch.Status.COMPLETED
+                || batch.getStatus() == Batch.Status.IN_PROGRESS) {
+            throw new BadRequestException("Cannot book a " + batch.getStatus().name().toLowerCase() + " batch");
         }
         if (batch.getStatus() == Batch.Status.CLOSED || batch.seatsAvailable() < numTravellers) {
             throw new BadRequestException("Only " + batch.seatsAvailable()

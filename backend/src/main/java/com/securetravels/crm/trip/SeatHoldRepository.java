@@ -14,4 +14,6 @@ public interface SeatHoldRepository extends JpaRepository<SeatHold, UUID> {
 
     /** Provisional holds past their deadline — released by the sweep. */
     List<SeatHold> findByStatusAndHeldUntilBefore(SeatHold.Status status, Instant before);
+
+    List<SeatHold> findByBatchIdAndStatusIn(UUID batchId, List<SeatHold.Status> statuses);
 }

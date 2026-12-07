@@ -11,6 +11,9 @@ import {
   type SalesUser,
   type Trip,
 } from "@/lib/api";
+import { useAuth } from "@/lib/auth";
+import { canManageCatalogue } from "@/lib/rbac";
+import { LeadBatchMatchWidget } from "@/components/lead/LeadBatchMatchWidget";
 import {
   STAGE_LABEL,
   STAGE_STYLE,
@@ -62,6 +65,8 @@ export function LeadDetailDrawer({
   onChanged,
   onStatusChange,
 }: Props) {
+  const { user } = useAuth();
+  const canCreateBatch = canManageCatalogue(user?.role);
   const router = useRouter();
   const [tab, setTab] = useState<"details" | "activity" | "automation" | "notes" | "files">("details");
   const [lead, setLead] = useState<Lead | null>(null);
@@ -242,22 +247,27 @@ export function LeadDetailDrawer({
                   Work as deal
                 </Link>
               )}
-              {lead.status === "QUOTATION_SENT" || status === "QUOTATION_SENT" ? (
-                <Link
-                  href={`/bookings?leadId=${lead.id}`}
-                  className="rounded-xl border border-slate-200 bg-white px-3 py-2.5 text-center text-xs font-semibold text-slate-700 hover:bg-slate-50"
-                >
-                  Convert to Booking
-                </Link>
-              ) : (
-                <a
-                  href={lead.email ? `mailto:${lead.email}?subject=Trek itinerary` : "#"}
-                  className="rounded-xl border border-slate-200 bg-white px-3 py-2.5 text-center text-xs font-semibold text-slate-700 hover:bg-slate-50"
-                >
-                  Send Itinerary
-                </a>
-              )}
+              <Link
+                href={`/bookings?leadId=${lead.id}`}
+                className="rounded-xl border border-slate-200 bg-white px-3 py-2.5 text-center text-xs font-semibold text-slate-700 hover:bg-slate-50"
+              >
+                {lead.activeBookingId ? "Open Bookings" : "Full Booking Form"}
+              </Link>
             </div>
+
+            <LeadBatchMatchWidget
+              lead={lead}
+              trips={trips}
+              canWrite={canWrite}
+              canCreateBatch={canCreateBatch}
+              onUpdated={async () => {
+                const fresh = await api.getLead(lead.id as string);
+                setLead(fresh);
+                setStatus(fresh.status ?? "NEW");
+                setFollowUp(toDateTimeLocal(fresh.followUpAt, fresh.followUpDate));
+                onChanged();
+              }}
+            />
 
             <section>
               <div className="mb-2 flex items-center justify-between">

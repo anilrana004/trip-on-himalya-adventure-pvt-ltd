@@ -1,8 +1,19 @@
 import type { components } from "@/openapi/generated";
 
-export type Lead = components["schemas"]["LeadResponse"];
+export type Lead = components["schemas"]["LeadResponse"] & {
+  preferredBatchId?: string | null;
+  preferredBatchDate?: string | null;
+  dateFlexibilityDays?: number;
+  activeBookingId?: string | null;
+  activeBookingRef?: string | null;
+  activeBookingStatus?: string | null;
+};
 export type LeadCreatePayload = components["schemas"]["LeadCreateRequest"];
-export type LeadUpdatePayload = components["schemas"]["LeadUpdateRequest"];
+export type LeadUpdatePayload = components["schemas"]["LeadUpdateRequest"] & {
+  preferredBatchId?: string;
+  clearPreferredBatch?: boolean;
+  dateFlexibilityDays?: number;
+};
 export type LeadStatusPayload = components["schemas"]["LeadStatusRequest"];
 export type LeadActivity = components["schemas"]["LeadActivityResponse"];
 export type TripCopy = {
@@ -74,9 +85,18 @@ export type TrekWaypoint = {
 };
 export type TripCreatePayload = components["schemas"]["TripCreateRequest"];
 export type TripUpdatePayload = components["schemas"]["TripUpdateRequest"];
-export type Batch = components["schemas"]["BatchResponse"];
+export type Batch = components["schemas"]["BatchResponse"] & {
+  minCapacity?: number;
+  baseCamp?: string | null;
+  permitStatus?: "NOT_STARTED" | "APPLIED" | "APPROVED" | "NOT_REQUIRED";
+  hotelStatus?: "NOT_ARRANGED" | "PENDING" | "CONFIRMED";
+  transportStatus?: "NOT_ARRANGED" | "PENDING" | "CONFIRMED";
+  briefingStatus?: "PENDING" | "SENT" | "COMPLETED";
+};
 export type BatchCreatePayload = components["schemas"]["BatchCreateRequest"];
-export type BatchUpdatePayload = components["schemas"]["BatchUpdateRequest"];
+export type BatchUpdatePayload = components["schemas"]["BatchUpdateRequest"] & {
+  status?: "OPEN" | "CLOSED" | "CANCELLED" | "READY_FOR_DEPARTURE" | "IN_PROGRESS" | "COMPLETED";
+};
 
 /** Calendar / dashboard departure row (from GET /api/batches/upcoming). */
 export type UpcomingBatch = {
@@ -92,6 +112,17 @@ export type UpcomingBatch = {
   capacityColor?: string;
   guideName?: string | null;
   status: string;
+  transportPlan?: string | null;
+  minCapacity?: number;
+  baseCamp?: string | null;
+  permitStatus?: string;
+  hotelStatus?: string;
+  transportStatus?: string;
+  briefingStatus?: string;
+  matchedLeadCount?: number;
+  matchedLeadSeats?: number;
+  waitlistCount?: number;
+  waitlistSeats?: number;
 };
 /**
  * Guides are the `category = GUIDE` slice of the vendor catalogue. The
@@ -1594,6 +1625,84 @@ export const api = {
   updateBatch: (id: string, payload: BatchUpdatePayload) =>
     request<Batch>(`/api/batches/${id}`, { method: "PATCH", body: JSON.stringify(payload) }),
 
+  getLeadMatchingBatches: (leadId: string) =>
+    request<LeadBatchMatchResponse>(`/api/leads/${leadId}/matching-batches`),
+
+  recommendBatches: (params: { tripId?: string; destination?: string; travelDate?: string; pax?: number } = {}) =>
+    request<LeadBatchMatchResponse>(`/api/batches/recommend${qs({ ...params })}`),
+
+  assignLeadBatch: (leadId: string, payload: AssignLeadBatchPayload) =>
+    request<Lead>(`/api/leads/${leadId}/assign-batch`, { method: "POST", body: JSON.stringify(payload) }),
+
+  convertLeadToBatch: (leadId: string, payload: ConvertLeadToBatchPayload) =>
+    request<ConvertLeadToBatchResponse>(`/api/leads/${leadId}/convert-to-batch`, {
+      method: "POST",
+      body: JSON.stringify(payload),
+    }),
+
+  transferBookingBatch: (bookingId: string, payload: BookingTransferBatchPayload) =>
+    request<Booking>(`/api/bookings/${bookingId}/transfer-batch`, {
+      method: "POST",
+      body: JSON.stringify(payload),
+    }),
+
+  getBatchCommandCenter: (batchId: string) =>
+    request<BatchCommandCenter>(`/api/batches/${batchId}/command-center`),
+
+  updateBatchOperations: (batchId: string, payload: BatchOperationsUpdatePayload) =>
+    request<BatchCommandCenter>(`/api/batches/${batchId}/operations`, {
+      method: "PATCH",
+      body: JSON.stringify(payload),
+    }),
+
+  dispatchBatch: (batchId: string, payload?: BatchLifecyclePayload) =>
+    request<BatchCommandCenter>(`/api/batches/${batchId}/dispatch`, {
+      method: "POST",
+      body: JSON.stringify(payload ?? {}),
+    }),
+
+  completeBatch: (batchId: string, payload?: BatchLifecyclePayload) =>
+    request<BatchCommandCenter>(`/api/batches/${batchId}/complete`, {
+      method: "POST",
+      body: JSON.stringify(payload ?? {}),
+    }),
+
+  getBatchWaitlist: (batchId: string) =>
+    request<BatchWaitlistEntry[]>(`/api/batches/${batchId}/waitlist`),
+
+  addBatchWaitlist: (batchId: string, payload: BatchWaitlistCreatePayload) =>
+    request<BatchWaitlistEntry>(`/api/batches/${batchId}/waitlist`, {
+      method: "POST",
+      body: JSON.stringify(payload),
+    }),
+
+  promoteBatchWaitlist: (batchId: string, entryId: string, payload?: ConvertLeadToBatchPayload) =>
+    request<Booking>(`/api/batches/${batchId}/waitlist/${entryId}/promote`, {
+      method: "POST",
+      body: JSON.stringify(payload ?? {}),
+    }),
+
+  cancelBatchWaitlist: (batchId: string, entryId: string) =>
+    request<void>(`/api/batches/${batchId}/waitlist/${entryId}`, { method: "DELETE" }),
+
+  getBatchLeadDemand: (params: { from?: string; to?: string } = {}) =>
+    request<BatchLeadDemandResponse>(`/api/batches/lead-demand${qs({ ...params })}`),
+
+  broadcastBatch: (batchId: string, payload: BatchBroadcastPayload) =>
+    request<BatchBroadcastResponse>(`/api/batches/${batchId}/broadcast`, {
+      method: "POST",
+      body: JSON.stringify(payload),
+    }),
+
+  downloadBatchManifestCsv: async (batchId: string): Promise<string> => {
+    const access = tokenStore.getAccess();
+    const headers = new Headers();
+    if (access) headers.set("Authorization", `Bearer ${access}`);
+    const res = await fetch(`/api/batches/${batchId}/manifest.csv`, { headers, credentials: "include" });
+    if (!res.ok) throw new Error(`Could not export manifest (${res.status})`);
+    return res.text();
+  },
+
   getGuides: (active = true) =>
     request<Guide[]>(`/api/vendors${qs({ category: "GUIDE", active })}`),
 
@@ -2681,4 +2790,339 @@ export type CampaignRecipientRow = {
   attempts: number;
   createdAt: string;
   processedAt?: string | null;
+};
+
+export type MatchedTripSummary = {
+  id: string;
+  name: string;
+  category: string;
+  bookingType: "FIXED_BATCH" | "CUSTOM_FIT";
+  baseCost: number;
+  durationDays: number;
+  exactNameMatch: boolean;
+};
+
+export type BatchMatchOption = {
+  batchId: string;
+  tripId: string;
+  tripName: string;
+  tripCategory: string;
+  bookingType: "FIXED_BATCH" | "CUSTOM_FIT";
+  departureDate: string;
+  returnDate: string;
+  durationDays: number;
+  pricePerPerson: number;
+  estimatedTotal: number;
+  dateDeltaDays: number;
+  maxCapacity: number;
+  minCapacity: number;
+  seatsBooked: number;
+  available: number;
+  fillPercent: number;
+  capacityColor: "GREEN" | "AMBER" | "RED" | string;
+  guideName?: string | null;
+  status: string;
+  canFitParty: boolean;
+  alreadyPreferred: boolean;
+  exactDateMatch: boolean;
+  waitlistCount: number;
+  matchScore: number;
+  recommendation: string;
+};
+
+export type LeadBatchMatchResponse = {
+  leadId?: string | null;
+  customerName?: string | null;
+  destination?: string | null;
+  currentTripId?: string | null;
+  preferredBatchId?: string | null;
+  requestedTravelDate?: string | null;
+  dateFlexibilityDays: number;
+  numPersons: number;
+  hasExactOpenMatch: boolean;
+  suggestNewBatchCreation: boolean;
+  suggestedTrips: MatchedTripSummary[];
+  matches: BatchMatchOption[];
+};
+
+export type AssignLeadBatchPayload = {
+  batchId?: string | null;
+  dateFlexibilityDays?: number;
+  syncTravelDate?: boolean;
+  notes?: string;
+};
+
+export type ConvertLeadToBatchPayload = {
+  tripId?: string;
+  batchId?: string;
+  travelDate?: string;
+  numTravellers?: number;
+  discountAmount?: number;
+  confirmImmediately?: boolean;
+  waitlistIfFull?: boolean;
+  notes?: string;
+  travellers?: {
+    fullName: string;
+    age?: number;
+    gender?: string;
+    phone?: string;
+    medicalCertRequired?: boolean;
+  }[];
+};
+
+export type ConvertLeadToBatchResponse = {
+  converted: boolean;
+  waitlisted: boolean;
+  outcomeMessage: string;
+  booking?: Booking | null;
+  waitlistEntry?: BatchWaitlistEntry | null;
+  lead: Lead;
+};
+
+export type BookingTransferBatchPayload = {
+  targetBatchId: string;
+  switchTrip?: boolean;
+  reason?: string;
+};
+
+export type BatchWaitlistEntry = {
+  id: string;
+  batchId: string;
+  leadId?: string | null;
+  customerName: string;
+  mobileNumber: string;
+  email?: string | null;
+  numSeats: number;
+  priorityScore: number;
+  status: "WAITING" | "OFFERED" | "PROMOTED" | "EXPIRED" | "CANCELLED";
+  notes?: string | null;
+  ownerId?: string | null;
+  ownerName?: string | null;
+  canPromoteNow: boolean;
+  offeredAt?: string | null;
+  promotedBookingId?: string | null;
+  createdAt?: string | null;
+};
+
+export type BatchWaitlistCreatePayload = {
+  leadId?: string;
+  customerName?: string;
+  mobileNumber?: string;
+  email?: string;
+  numSeats?: number;
+  notes?: string;
+};
+
+export type BatchOperationsUpdatePayload = {
+  minCapacity?: number;
+  baseCamp?: string;
+  permitStatus?: "NOT_STARTED" | "APPLIED" | "APPROVED" | "NOT_REQUIRED";
+  hotelStatus?: "NOT_ARRANGED" | "PENDING" | "CONFIRMED";
+  transportStatus?: "NOT_ARRANGED" | "PENDING" | "CONFIRMED";
+  briefingStatus?: "PENDING" | "SENT" | "COMPLETED";
+  supportStaff?: string;
+  roomingCutoffDate?: string;
+  paymentCutoffDate?: string;
+  transportCutoffDate?: string;
+  dispatchNotes?: string;
+  closeoutNotes?: string;
+};
+
+export type BatchLifecyclePayload = {
+  notes?: string;
+  notifyTravellers?: boolean;
+};
+
+export type BatchCommandCenter = {
+  batch: {
+    id: string;
+    tripId: string;
+    tripName: string;
+    tripCategory: string;
+    tripDifficulty?: string | null;
+    durationDays: number;
+    departureDate: string;
+    returnDate: string;
+    maxCapacity: number;
+    minCapacity: number;
+    seatsBooked: number;
+    available: number;
+    fillPercent: number;
+    capacityColor: string;
+    belowMinCapacity: boolean;
+    status: string;
+    guideId?: string | null;
+    guideName?: string | null;
+    guidePhone?: string | null;
+    transportPlan?: string | null;
+    baseCamp?: string | null;
+    permitStatus: "NOT_STARTED" | "APPLIED" | "APPROVED" | "NOT_REQUIRED";
+    hotelStatus: "NOT_ARRANGED" | "PENDING" | "CONFIRMED";
+    transportStatus: "NOT_ARRANGED" | "PENDING" | "CONFIRMED";
+    briefingStatus: "PENDING" | "SENT" | "COMPLETED";
+    supportStaff?: string | null;
+    roomingCutoffDate?: string | null;
+    paymentCutoffDate?: string | null;
+    transportCutoffDate?: string | null;
+    departedAt?: string | null;
+    completedAt?: string | null;
+    dispatchNotes?: string | null;
+    closeoutNotes?: string | null;
+  };
+  trip: {
+    baseCost: number;
+    itinerary?: string | null;
+    inclusions?: string | null;
+    exclusions?: string | null;
+  };
+  readiness: {
+    scorePercent: number;
+    readyToDepart: boolean;
+    blockers: string[];
+  };
+  financials: {
+    confirmedNetRevenue: number;
+    quotationPipelineRevenue: number;
+    collectedAmount: number;
+    outstandingBalance: number;
+    activeHoldsCount: number;
+    heldSeatsCount: number;
+  };
+  compliance: {
+    batchId: string;
+    tripId: string;
+    tripName: string;
+    departureDate: string;
+    readyThresholdPercent: number;
+    totalRequired: number;
+    totalVerified: number;
+    compliancePercent: number;
+    color: string;
+    readyForDeparture: boolean;
+    remainingItems: number;
+    travellers: {
+      travellerId: string;
+      fullName: string;
+      age?: number | null;
+      bookingId: string;
+      requiredCount: number;
+      verifiedCount: number;
+      compliancePercent: number;
+      color: string;
+      items: {
+        item: "ID_PROOF" | "MEDICAL_FITNESS" | "EMERGENCY_CONTACT" | "MINOR_CONSENT";
+        required: boolean;
+        status: "MISSING" | "IN_PROGRESS" | "VERIFIED";
+        documentId?: string | null;
+      }[];
+    }[];
+  };
+  bookings: {
+    bookingId: string;
+    bookingRef: string;
+    status: "QUOTATION" | "CONFIRMED" | "COMPLETED" | "CANCELLED";
+    customerId: string;
+    customerName: string;
+    customerMobile?: string | null;
+    customerEmail?: string | null;
+    leadId?: string | null;
+    numTravellers: number;
+    netAmount: number;
+    paidAmount: number;
+    balanceAmount: number;
+    paymentStatus: string;
+    handoffId?: string | null;
+    opsRef?: string | null;
+    hotelStatus?: string | null;
+    transportStatus?: string | null;
+    holdStatus?: string | null;
+    holdExpiresAt?: string | null;
+    travellers: {
+      id: string;
+      fullName: string;
+      age?: number | null;
+      gender?: string | null;
+      phone?: string | null;
+      medicalCertRequired: boolean;
+    }[];
+    createdAt?: string | null;
+  }[];
+  matchedLeads: {
+    leadId: string;
+    customerName: string;
+    mobileNumber: string;
+    email?: string | null;
+    status: string;
+    heat: string;
+    travelDate?: string | null;
+    dateFlexibilityDays: number;
+    dateDeltaDays: number;
+    numPersons: number;
+    budget?: number | null;
+    ownerId?: string | null;
+    ownerName?: string | null;
+    preferredForThisBatch: boolean;
+    fitsRemainingSeats: boolean;
+  }[];
+  waitlist: BatchWaitlistEntry[];
+};
+
+export type BatchLeadDemandResponse = {
+  totalUpcomingBatches: number;
+  totalOpenSeats: number;
+  totalPipelineLeadSeats: number;
+  totalWaitlistSeats: number;
+  unmatchedDateReadyLeadsCount: number;
+  batchDemands: {
+    batchId: string;
+    tripId: string;
+    tripName: string;
+    departureDate: string;
+    status: string;
+    maxCapacity: number;
+    minCapacity: number;
+    seatsBooked: number;
+    available: number;
+    fillPercent: number;
+    capacityColor: string;
+    belowMinCapacity: boolean;
+    matchedLeadsCount: number;
+    matchedLeadsSeats: number;
+    waitlistCount: number;
+    waitlistSeats: number;
+    projectedFillPercent: number;
+  }[];
+  unmatchedReadyLeads: {
+    leadId: string;
+    customerName: string;
+    mobileNumber: string;
+    status: string;
+    heat: string;
+    tripId?: string | null;
+    tripNameOrDestination: string;
+    requestedTravelDate?: string | null;
+    numPersons: number;
+    budget?: number | null;
+    ownerName?: string | null;
+    closestBatchId?: string | null;
+    closestBatchDate?: string | null;
+    closestBatchAvailable?: number | null;
+    closestDeltaDays?: number | null;
+    canScheduleExactBatch: boolean;
+  }[];
+};
+
+export type BatchBroadcastPayload = {
+  audience: "CONFIRMED_TRAVELLERS" | "ALL_BOOKINGS" | "WAITLIST";
+  channel: "WHATSAPP" | "EMAIL";
+  subject?: string;
+  message: string;
+};
+
+export type BatchBroadcastResponse = {
+  totalTargeted: number;
+  sentCount: number;
+  blockedCount: number;
+  skippedNoContact: number;
+  recipientOutcomes: string[];
 };

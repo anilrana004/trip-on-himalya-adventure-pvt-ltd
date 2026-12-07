@@ -6,11 +6,12 @@ import { useParams } from "next/navigation";
 import { api, ApiClientError, type Lead, type LeadActivity, type LeadStatusPayload, type Trip } from "@/lib/api";
 import { LOST_REASON_LABEL, pickLostReason } from "@/lib/lostReasons";
 import { useAuth } from "@/lib/auth";
-import { canWriteLeads, SALES_DESK } from "@/lib/rbac";
+import { canManageCatalogue, canWriteLeads, SALES_DESK } from "@/lib/rbac";
 import { Protected } from "@/components/Protected";
 import { AppShell } from "@/components/AppShell";
 import { LeadForm } from "@/components/lead/LeadForm";
 import { FollowUpPanel } from "@/components/lead/FollowUpPanel";
+import { LeadBatchMatchWidget } from "@/components/lead/LeadBatchMatchWidget";
 
 const HEAT_STYLE: Record<string, string> = {
   HOT: "bg-red-100 text-red-700",
@@ -71,6 +72,7 @@ export default function LeadDetailPage() {
   const id = params.id;
   const { user } = useAuth();
   const canWrite = canWriteLeads(user?.role);
+  const canCreateBatch = canManageCatalogue(user?.role);
 
   const [lead, setLead] = useState<Lead | null>(null);
   const [activity, setActivity] = useState<LeadActivity[]>([]);
@@ -232,6 +234,14 @@ export default function LeadDetailPage() {
             </div>
 
             <section className="lg:col-span-2 space-y-6">
+              <LeadBatchMatchWidget
+                lead={lead}
+                trips={[...tripsById.values()]}
+                canWrite={canWrite}
+                canCreateBatch={canCreateBatch}
+                onUpdated={load}
+              />
+
               <FollowUpPanel leadId={lead.id ?? id} callCount={lead.callCount} />
 
               <section className="rounded-xl border border-slate-200 bg-white p-5">

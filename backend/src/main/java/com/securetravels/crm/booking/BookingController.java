@@ -3,6 +3,7 @@ package com.securetravels.crm.booking;
 import com.securetravels.crm.booking.dto.BookingCreateRequest;
 import com.securetravels.crm.booking.dto.BookingResponse;
 import com.securetravels.crm.booking.dto.BookingStatusRequest;
+import com.securetravels.crm.booking.dto.BookingTransferBatchRequest;
 import com.securetravels.crm.common.security.CurrentUser;
 import com.securetravels.crm.user.UserPrincipal;
 import io.swagger.v3.oas.annotations.Operation;
@@ -76,5 +77,16 @@ public class BookingController {
                                         @Valid @RequestBody BookingStatusRequest request,
                                         @CurrentUser UserPrincipal caller) {
         return bookings.updateStatus(id, request, caller);
+    }
+
+    @Operation(summary = "Atomically transfer a FIXED_BATCH booking to another departure batch",
+            security = @SecurityRequirement(name = "bearerAuth"))
+    @PostMapping(path = "/{id}/transfer-batch", consumes = MediaType.APPLICATION_JSON_VALUE,
+            produces = MediaType.APPLICATION_JSON_VALUE)
+    @PreAuthorize("hasAnyRole('SALES', 'MANAGER', 'ADMIN', 'CEO')")
+    public BookingResponse transferBatch(@PathVariable UUID id,
+                                         @Valid @RequestBody BookingTransferBatchRequest request,
+                                         @CurrentUser UserPrincipal caller) {
+        return bookings.transferBatch(id, request, caller);
     }
 }

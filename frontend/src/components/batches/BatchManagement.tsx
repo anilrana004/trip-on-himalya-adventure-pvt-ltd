@@ -4,15 +4,16 @@ import { FormEvent, useCallback, useEffect, useMemo, useState } from "react";
 import Link from "next/link";
 import {
   api,
+  formatApiError,
   type Batch,
-  type Booking,
+  type BatchLeadDemandResponse,
   type Guide,
   type Trip,
   type UpcomingBatch,
   ApiClientError,
 } from "@/lib/api";
 import { useAuth } from "@/lib/auth";
-import { canManageCatalogue } from "@/lib/rbac";
+import { canManageCatalogue, canWriteLeads } from "@/lib/rbac";
 import { TreksShell } from "@/components/treks/TreksShell";
 import { BatchDetailPanel } from "@/components/batches/BatchDetailPanel";
 import {
@@ -20,6 +21,7 @@ import {
   daysUntil,
   formatShort,
   initials,
+  permitStatus,
   seasonType,
   statusClass,
   tabForStatus,
@@ -49,15 +51,17 @@ function monthEnd(offset = 2) {
 export function BatchManagement() {
   const { user } = useAuth();
   const canManage = canManageCatalogue(user?.role);
+  const canAssignLeads = canWriteLeads(user?.role);
 
   const [from, setFrom] = useState(monthStart(0));
   const [to, setTo] = useState(monthEnd(2));
   const [rows, setRows] = useState<UpcomingBatch[]>([]);
   const [trips, setTrips] = useState<Trip[]>([]);
   const [guides, setGuides] = useState<Guide[]>([]);
+  const [leadDemand, setLeadDemand] = useState<BatchLeadDemandResponse | null>(null);
+  const [demandBusyId, setDemandBusyId] = useState<string | null>(null);
+  const [demandNotice, setDemandNotice] = useState<string | null>(null);
   const [selected, setSelected] = useState<UpcomingBatch | null>(null);
-  const [selectedDetail, setSelectedDetail] = useState<Batch | null>(null);
-  const [selectedBookings, setSelectedBookings] = useState<Booking[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [q, setQ] = useState("");
@@ -67,6 +71,7 @@ export function BatchManagement() {
   const [showCreate, setShowCreate] = useState(false);
   const [showSeason, setShowSeason] = useState(false);
   const [createTripId, setCreateTripId] = useState("");
+  const [createDepartureDate, setCreateDepartureDate] = useState("");
   const [editBatch, setEditBatch] = useState<UpcomingBatch | null>(null);
   const [editDetail, setEditDetail] = useState<Batch | null>(null);
   const [calMonth, setCalMonth] = useState(() => {
@@ -92,11 +97,14 @@ export function BatchManagement() {
       api.getUpcomingBatches({ from, to, limit: 200, includeCancelled: true }),
       api.getTrips(false).catch(() => api.getTrips(true)),
       api.getGuides(true).catch(() => [] as Guide[]),
+      api.getBatchLeadDemand({ from, to }).catch(() => null),
     ])
-      .then(([batchList, tripList, guideList]) => {
+      .then(([batchList, tripList, guideList, demandResp]) => {
         setRows(batchList);
         setTrips(tripList);
         setGuides(guideList);
+        setLeadDemand(demandResp);
+        setSelected((prev) => (prev ? batchList.find((b) => b.id === prev.id) ?? prev : null));
       })
       .catch((e: Error) => setError(e.message))
       .finally(() => setLoading(false));
@@ -107,43 +115,15 @@ export function BatchManagement() {
   }, [reload]);
 
   useEffect(() => {
-    if (!selected) {
-      setSelectedDetail(null);
-      setSelectedBookings([]);
-      return;
-    }
-    api
-      .listBatches(selected.tripId)
-      .then((list) => setSelectedDetail(list.find((b) => b.id === selected.id) ?? null))
-      .catch(() => setSelectedDetail(null));
-    let cancel = false;
-    api
-      .getBookings({ batchId: selected.id })
-      .then((list) => {
-        if (!cancel) setSelectedBookings(list);
-      })
-      .catch(() => {
-        if (!cancel) setSelectedBookings([]);
-      });
-    return () => {
-      cancel = true;
-    };
-  }, [selected]);
-
-  useEffect(() => {
     if (!editBatch) {
       setEditDetail(null);
-      return;
-    }
-    if (selectedDetail?.id === editBatch.id) {
-      setEditDetail(selectedDetail);
       return;
     }
     api
       .listBatches(editBatch.tripId)
       .then((list) => setEditDetail(list.find((b) => b.id === editBatch.id) ?? null))
       .catch(() => setEditDetail(null));
-  }, [editBatch, selectedDetail]);
+  }, [editBatch]);
 
   const enriched = useMemo(() => {
     return rows.map((b) => {
@@ -166,6 +146,9 @@ export function BatchManagement() {
     if (focus === "open") list = list.filter((e) => e.b.status === "OPEN" && e.b.available > 0);
     if (focus === "full") list = list.filter((e) => e.b.available === 0 || e.b.status === "CLOSED");
     if (focus === "ready") list = list.filter((e) => e.b.status === "READY_FOR_DEPARTURE");
+    if (focus === "demand") {
+      list = list.filter((e) => (e.b.matchedLeadCount ?? 0) > 0 || (e.b.waitlistCount ?? 0) > 0);
+    }
     const qq = q.trim().toLowerCase();
     if (qq) {
       list = list.filter(
@@ -173,6 +156,7 @@ export function BatchManagement() {
           e.code.toLowerCase().includes(qq) ||
           e.b.tripName.toLowerCase().includes(qq) ||
           (e.b.guideName || "").toLowerCase().includes(qq) ||
+          (e.b.baseCamp || "").toLowerCase().includes(qq) ||
           e.b.departureDate.includes(qq),
       );
     }
@@ -183,7 +167,12 @@ export function BatchManagement() {
   const totalTravellers = rows.reduce((sum, batch) => sum + Number(batch.seatsBooked || 0), 0);
   const fullCount = rows.filter((b) => b.available === 0 || b.status === "CLOSED").length;
   const readyCount = rows.filter((b) => b.status === "READY_FOR_DEPARTURE").length;
-  const noGuide = rows.filter((b) => !b.guideName && b.status !== "CANCELLED").length;
+  const noGuide = rows.filter((b) => !b.guideName && b.status !== "CANCELLED" && b.status !== "COMPLETED").length;
+  type UnmatchedDemandRow = BatchLeadDemandResponse["unmatchedReadyLeads"][number];
+  const unmatchedDemand = useMemo(
+    () => leadDemand?.unmatchedReadyLeads ?? [],
+    [leadDemand],
+  );
   const unscheduled = trips.filter(
     (trip) => trip.active && trip.bookingType === "FIXED_BATCH" && trip.id && !rows.some((b) => b.tripId === trip.id),
   );
@@ -215,14 +204,63 @@ export function BatchManagement() {
     }));
   }, [enriched]);
 
-  const liveBatch = enriched.find((e) => e.ui === "On Trek") ?? enriched.find((e) => e.ui === "Starting");
+  const liveBatches = useMemo(
+    () => enriched.filter((e) => e.ui === "On Trek" || e.ui === "Starting").slice(0, 4),
+    [enriched],
+  );
+
+  async function handleDemandAssign(d: UnmatchedDemandRow) {
+    if (!d.closestBatchId) return;
+    setDemandBusyId(d.leadId);
+    setDemandNotice(null);
+    setError(null);
+    try {
+      await api.assignLeadBatch(d.leadId, {
+        batchId: d.closestBatchId,
+        notes: "Assigned from Batch Lead Demand queue",
+      });
+      setDemandNotice(`Assigned ${d.customerName} to ${d.closestBatchDate} batch.`);
+      reload();
+    } catch (err) {
+      setError(formatApiError(err, "Could not assign lead to batch"));
+    } finally {
+      setDemandBusyId(null);
+    }
+  }
+
+  async function handleDemandCreateBatch(d: UnmatchedDemandRow) {
+    if (!d.tripId || !d.requestedTravelDate) return;
+    setDemandBusyId(d.leadId);
+    setDemandNotice(null);
+    setError(null);
+    try {
+      const created = await api.createBatch(d.tripId, {
+        departureDate: d.requestedTravelDate,
+        maxCapacity: Math.max(12, d.numPersons),
+      });
+      if (created.id) {
+        await api.assignLeadBatch(d.leadId, {
+          batchId: created.id,
+          notes: "Auto-scheduled batch for customer ready travel date",
+        });
+      }
+      setDemandNotice(
+        `Created ${d.tripNameOrDestination || "trek"} departure on ${d.requestedTravelDate} and pushed ${d.customerName} onto it.`,
+      );
+      reload();
+    } catch (err) {
+      setError(formatApiError(err, "Could not schedule batch for lead date"));
+    } finally {
+      setDemandBusyId(null);
+    }
+  }
 
   function exportCsv() {
     const lines = [
-      "BatchID,Trek,Departure,Status,Travellers,Capacity,Guide",
+      "BatchID,Trek,Departure,Status,Travellers,Capacity,Guide,Transport,Permits,LeadDemand,Waitlist",
       ...filtered.map(
         (e) =>
-          `${e.code},"${e.b.tripName}",${e.b.departureDate},${e.ui},${e.b.seatsBooked},${e.b.maxCapacity},"${e.b.guideName || ""}"`,
+          `${e.code},"${e.b.tripName}",${e.b.departureDate},${e.ui},${e.b.seatsBooked},${e.b.maxCapacity},"${e.b.guideName || ""}","${e.b.transportPlan || ""}",${e.b.permitStatus || ""},${e.b.matchedLeadCount ?? 0},${e.b.waitlistCount ?? 0}`,
       ),
     ];
     const blob = new Blob([lines.join("\n")], { type: "text/csv" });
@@ -240,7 +278,7 @@ export function BatchManagement() {
     <TreksShell
       title="Batch Management"
       breadcrumb="Batch Management"
-      subtitle="Create, schedule and manage trek batches, track capacity, assignments, permits, and real-time status."
+      subtitle="Schedule trek departures, convert ready-date leads directly onto batches, manage holds & waitlists, and run end-to-end departures."
       actions={
         <div className="flex flex-wrap items-center gap-2">
           <input
@@ -257,12 +295,13 @@ export function BatchManagement() {
             className="rounded-lg border border-slate-200 bg-white px-2.5 py-2 text-sm"
           />
           {canManage && (
-          <button
-            type="button"
-            onClick={() => {
-              setCreateTripId("");
-              setShowCreate(true);
-            }}
+            <button
+              type="button"
+              onClick={() => {
+                setCreateTripId("");
+                setCreateDepartureDate("");
+                setShowCreate(true);
+              }}
               className="rounded-lg bg-sky-600 px-3 py-2 text-sm font-semibold text-white hover:bg-sky-500"
             >
               + Create Batch
@@ -281,9 +320,9 @@ export function BatchManagement() {
             type="button"
             onClick={exportCsv}
             className="rounded-lg border border-slate-200 bg-white px-3 py-2 text-sm font-medium text-slate-700 hover:bg-slate-50"
-            title="More"
+            title="Export filtered batches CSV"
           >
-            ⋯
+            Export CSV
           </button>
         </div>
       }
@@ -293,14 +332,19 @@ export function BatchManagement() {
           {error}
         </div>
       )}
+      {demandNotice && (
+        <div className="mb-4 rounded-lg border border-emerald-200 bg-emerald-50 px-4 py-3 text-sm text-emerald-800">
+          {demandNotice}
+        </div>
+      )}
 
       <div className="mb-5 grid gap-3 sm:grid-cols-2 xl:grid-cols-3 2xl:grid-cols-6">
         {[
           { label: "Total Batches", value: counts.all, hint: "Departures in this date window" },
           { label: "Upcoming Batches", value: counts.upcoming, hint: "Not yet on the trail" },
-          { label: "Ongoing Batches", value: counts.ongoing, hint: "Starting or on trek" },
-          { label: "Completed Batches", value: counts.completed, hint: "Closed or already returned" },
-          { label: "Cancelled / Postponed", value: counts.cancelled, hint: "Cancelled in this window" },
+          { label: "Ongoing Batches", value: counts.ongoing, hint: "Starting or IN_PROGRESS on trek" },
+          { label: "Completed Batches", value: counts.completed, hint: "Closed out after trek return" },
+          { label: "Unmatched Lead Dates", value: unmatchedDemand.length, hint: "Leads needing a departure or seat" },
           { label: "Total Travellers", value: totalTravellers, hint: "Seats booked on these departures" },
         ].map((k) => (
           <div key={k.label} className="rounded-2xl border border-slate-200 bg-white px-4 py-3 shadow-sm">
@@ -313,13 +357,81 @@ export function BatchManagement() {
         ))}
       </div>
 
-      <div className="mb-4 grid gap-2 sm:grid-cols-5">
-        <Pipe label="Open seats" value={openSeats} onClick={() => setFocus("open")} />
-        <Pipe label="Full" value={fullCount} onClick={() => setFocus("full")} />
-        <Pipe label="Ready to depart" value={readyCount} onClick={() => setFocus("ready")} />
-        <Pipe label="No guide" value={noGuide} onClick={() => setFocus("guide")} />
-        <Pipe label="No departure" value={unscheduled.length} onClick={() => setFocus("all")} />
+      <div className="mb-4 grid gap-2 sm:grid-cols-6">
+        <Pipe label="Open seats" value={openSeats} active={focus === "open"} onClick={() => setFocus(focus === "open" ? "all" : "open")} />
+        <Pipe label="Full" value={fullCount} active={focus === "full"} onClick={() => setFocus(focus === "full" ? "all" : "full")} />
+        <Pipe label="Ready to depart" value={readyCount} active={focus === "ready"} onClick={() => setFocus(focus === "ready" ? "all" : "ready")} />
+        <Pipe label="No guide" value={noGuide} active={focus === "guide"} onClick={() => setFocus(focus === "guide" ? "all" : "guide")} />
+        <Pipe
+          label="With Lead Demand"
+          value={enriched.filter((e) => (e.b.matchedLeadCount ?? 0) > 0 || (e.b.waitlistCount ?? 0) > 0).length}
+          active={focus === "demand"}
+          onClick={() => setFocus(focus === "demand" ? "all" : "demand")}
+        />
+        <Pipe label="No departure" value={unscheduled.length} active={false} onClick={() => setFocus("all")} />
       </div>
+
+      {unmatchedDemand.length > 0 && (
+        <section className="mb-4 rounded-2xl border border-amber-200 bg-amber-50/50 p-4">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div>
+              <h2 className="text-sm font-semibold text-slate-900">
+                Lead Travel Date Demand Queue ({unmatchedDemand.length} waiting for a batch date)
+              </h2>
+              <p className="text-xs text-slate-600">
+                Active leads ready to travel where no exact open batch exists yet — launch a departure or push them to the closest open batch.
+              </p>
+            </div>
+            <Link href="/leads" className="text-xs font-semibold text-sky-700 hover:underline">
+              Open Leads Desk →
+            </Link>
+          </div>
+          <div className="mt-3 grid gap-2 md:grid-cols-2 xl:grid-cols-3">
+            {unmatchedDemand.slice(0, 6).map((d) => (
+              <div key={d.leadId} className="rounded-xl border border-amber-200 bg-white p-3 text-xs shadow-sm">
+                <div className="flex items-start justify-between gap-2">
+                  <div>
+                    <Link href={`/leads/${d.leadId}`} className="font-semibold text-slate-900 hover:text-sky-700">
+                      {d.customerName}
+                    </Link>
+                    <div className="text-[11px] text-slate-500">
+                      {d.numPersons} pax · Ready{" "}
+                      <span className="font-semibold text-slate-800">{d.requestedTravelDate ?? "TBD"}</span>
+                      {d.ownerName ? ` · ${d.ownerName}` : ""}
+                    </div>
+                    <div className="mt-0.5 text-[11px] text-slate-600">{d.tripNameOrDestination}</div>
+                  </div>
+                  <span className="rounded bg-amber-100 px-1.5 py-0.5 text-[10px] font-bold text-amber-800">
+                    {d.heat}
+                  </span>
+                </div>
+                <div className="mt-2.5 flex flex-wrap gap-1.5">
+                  {canManage && d.tripId && d.requestedTravelDate && d.canScheduleExactBatch && (
+                    <button
+                      type="button"
+                      disabled={demandBusyId !== null}
+                      onClick={() => void handleDemandCreateBatch(d)}
+                      className="rounded-md bg-sky-600 px-2.5 py-1 text-[11px] font-semibold text-white hover:bg-sky-700 disabled:opacity-50"
+                    >
+                      {demandBusyId === d.leadId ? "Scheduling…" : `+ Schedule ${d.requestedTravelDate} & Push`}
+                    </button>
+                  )}
+                  {canAssignLeads && d.closestBatchId && (
+                    <button
+                      type="button"
+                      disabled={demandBusyId !== null}
+                      onClick={() => void handleDemandAssign(d)}
+                      className="rounded-md border border-slate-200 bg-slate-50 px-2 py-1 text-[11px] font-semibold text-slate-700 hover:bg-slate-100"
+                    >
+                      Push to {d.closestBatchDate} ({d.closestBatchAvailable ?? 0} open)
+                    </button>
+                  )}
+                </div>
+              </div>
+            ))}
+          </div>
+        </section>
+      )}
 
       {unscheduled.length > 0 && rows.length === 0 && !loading && (
         <section className="mb-4 rounded-xl border border-slate-200 bg-white p-4">
@@ -336,6 +448,7 @@ export function BatchManagement() {
                     type="button"
                     onClick={() => {
                       setCreateTripId(trip.id || "");
+                      setCreateDepartureDate("");
                       setShowCreate(true);
                     }}
                     className="text-xs font-semibold text-sky-700"
@@ -346,9 +459,6 @@ export function BatchManagement() {
               </li>
             ))}
           </ul>
-          {unscheduled.length > 6 && (
-            <p className="pt-2 text-xs text-slate-400">{unscheduled.length - 6} more group packages in the catalogue.</p>
-          )}
         </section>
       )}
 
@@ -380,7 +490,7 @@ export function BatchManagement() {
                 <input
                   value={q}
                   onChange={(e) => setQ(e.target.value)}
-                  placeholder="Search batch ID, trek, guide…"
+                  placeholder="Search batch ID, trek, guide, base…"
                   className="w-48 rounded-lg border border-slate-200 px-3 py-1.5 text-xs outline-none focus:border-sky-400"
                 />
                 <select
@@ -393,20 +503,19 @@ export function BatchManagement() {
                   <option value="full">Full</option>
                   <option value="ready">Ready to depart</option>
                   <option value="guide">No guide</option>
+                  <option value="demand">With lead demand</option>
                 </select>
               </div>
             </div>
 
             <div className="overflow-x-auto">
-              <table className="w-full min-w-[1100px] text-left text-xs">
+              <table className="w-full min-w-[1160px] text-left text-xs">
                 <thead className="bg-slate-50/80 text-[10px] uppercase tracking-wide text-slate-400">
                   <tr>
                     <th className="px-3 py-2.5">
                       <input
                         type="checkbox"
-                        checked={
-                          filtered.length > 0 && filtered.every((e) => selectedRows.has(e.b.id))
-                        }
+                        checked={filtered.length > 0 && filtered.every((e) => selectedRows.has(e.b.id))}
                         onChange={(e) => {
                           if (e.target.checked) setSelectedRows(new Set(filtered.map((x) => x.b.id)));
                           else setSelectedRows(new Set());
@@ -416,9 +525,9 @@ export function BatchManagement() {
                     <th className="px-2 py-2.5 font-semibold">Batch ID</th>
                     <th className="px-2 py-2.5 font-semibold">Trek / Package</th>
                     <th className="px-2 py-2.5 font-semibold">Departure / Return</th>
-                    <th className="px-2 py-2.5 font-semibold">Duration</th>
                     <th className="px-2 py-2.5 font-semibold">Travellers</th>
-                    <th className="px-2 py-2.5 font-semibold">Status</th>
+                    <th className="px-2 py-2.5 font-semibold">Lead &amp; Waitlist</th>
+                    <th className="px-2 py-2.5 font-semibold">Status &amp; Permits</th>
                     <th className="px-2 py-2.5 font-semibold">Guide / Leader</th>
                     <th className="px-2 py-2.5 font-semibold">Transport</th>
                     <th className="px-2 py-2.5 font-semibold">Seats left</th>
@@ -440,6 +549,12 @@ export function BatchManagement() {
                       const ret = new Date(`${e.b.departureDate}T00:00:00`);
                       ret.setDate(ret.getDate() + nights);
                       const fillHot = Number(e.b.fillPercent) >= 85;
+                      const perm = permitStatus(e.b, e.ui);
+                      const minCap = e.b.minCapacity ?? 6;
+                      const belowMin =
+                        e.b.status !== "CANCELLED" &&
+                        e.b.status !== "COMPLETED" &&
+                        e.b.seatsBooked < Math.min(minCap, e.b.maxCapacity);
                       return (
                         <tr
                           key={e.b.id}
@@ -464,6 +579,9 @@ export function BatchManagement() {
                           </td>
                           <td className="px-2 py-2.5 font-semibold tabular-nums text-slate-800">
                             {e.code}
+                            {e.b.baseCamp && (
+                              <div className="text-[10px] font-normal text-slate-400">{e.b.baseCamp}</div>
+                            )}
                           </td>
                           <td className="px-2 py-2.5">
                             <div className="flex items-center gap-2">
@@ -474,6 +592,7 @@ export function BatchManagement() {
                               <div className="min-w-0">
                                 <div className="truncate font-semibold text-slate-800">{e.b.tripName}</div>
                                 <div className="text-[10px] text-slate-400">
+                                  {e.duration}D/{nights}N ·{" "}
                                   {seasonType(trip?.category ?? e.b.tripCategory, e.b.tripName)}
                                 </div>
                               </div>
@@ -481,23 +600,42 @@ export function BatchManagement() {
                           </td>
                           <td className="px-2 py-2.5 tabular-nums text-slate-600">
                             {formatShort(e.b.departureDate)}
-                            <div className="text-[10px] text-slate-400">
-                              → {formatShort(localIso(ret))}
-                            </div>
-                          </td>
-                          <td className="px-2 py-2.5 tabular-nums">
-                            {e.duration}D/{nights}N
+                            <div className="text-[10px] text-slate-400">→ {formatShort(localIso(ret))}</div>
                           </td>
                           <td className="px-2 py-2.5">
                             <span className={`font-semibold tabular-nums ${fillHot ? "text-rose-600" : "text-slate-800"}`}>
                               {e.b.seatsBooked}
                             </span>
                             <span className="text-slate-400">/{e.b.maxCapacity}</span>
+                            {belowMin && (
+                              <div className="text-[10px] font-medium text-amber-700">Min {minCap}</div>
+                            )}
                           </td>
                           <td className="px-2 py-2.5">
-                            <span className={`rounded-full px-2 py-0.5 text-[10px] font-semibold ${statusClass(e.ui)}`}>
-                              {e.ui}
-                            </span>
+                            <div className="flex flex-wrap gap-1">
+                              {(e.b.matchedLeadCount ?? 0) > 0 ? (
+                                <span className="rounded bg-sky-50 px-1.5 py-0.5 text-[10px] font-semibold text-sky-700">
+                                  {e.b.matchedLeadCount} lead ({e.b.matchedLeadSeats ?? 0}p)
+                                </span>
+                              ) : (
+                                <span className="text-[10px] text-slate-400">—</span>
+                              )}
+                              {(e.b.waitlistCount ?? 0) > 0 && (
+                                <span className="rounded bg-amber-100 px-1.5 py-0.5 text-[10px] font-semibold text-amber-800">
+                                  WL {e.b.waitlistCount}
+                                </span>
+                              )}
+                            </div>
+                          </td>
+                          <td className="px-2 py-2.5">
+                            <div className="flex flex-col items-start gap-1">
+                              <span className={`rounded-full px-2 py-0.5 text-[10px] font-semibold ${statusClass(e.ui)}`}>
+                                {e.ui}
+                              </span>
+                              <span className={`rounded-full px-2 py-0.5 text-[10px] font-medium ${perm.className}`}>
+                                {perm.label}
+                              </span>
+                            </div>
                           </td>
                           <td className="px-2 py-2.5">
                             <div className="flex items-center gap-1.5">
@@ -507,10 +645,8 @@ export function BatchManagement() {
                               <span className="truncate text-slate-700">{e.b.guideName || "—"}</span>
                             </div>
                           </td>
-                          <td className="px-2 py-2.5 text-slate-600">
-                            {selectedDetail?.id === e.b.id ? transportLabel(selectedDetail.transportPlan) : "—"}
-                          </td>
-                          <td className="px-2 py-2.5 tabular-nums text-slate-700">{e.b.available}</td>
+                          <td className="px-2 py-2.5 text-slate-600">{transportLabel(e.b.transportPlan)}</td>
+                          <td className="px-2 py-2.5 tabular-nums font-semibold text-slate-700">{e.b.available}</td>
                           <td className="px-2 py-2.5" onClick={(ev) => ev.stopPropagation()}>
                             <div className="flex gap-1">
                               {canManage && (
@@ -526,9 +662,9 @@ export function BatchManagement() {
                               <button
                                 type="button"
                                 onClick={() => setSelected(e.b)}
-                                className="rounded px-1.5 py-1 text-slate-500 hover:bg-slate-100"
+                                className="rounded px-1.5 py-1 font-semibold text-sky-700 hover:bg-sky-50"
                               >
-                                ⋯
+                                Desk
                               </button>
                             </div>
                           </td>
@@ -553,9 +689,7 @@ export function BatchManagement() {
                 <button
                   type="button"
                   className="text-xs text-slate-500"
-                  onClick={() =>
-                    setCalMonth(new Date(calMonth.getFullYear(), calMonth.getMonth() - 1, 1))
-                  }
+                  onClick={() => setCalMonth(new Date(calMonth.getFullYear(), calMonth.getMonth() - 1, 1))}
                 >
                   ‹
                 </button>
@@ -565,9 +699,7 @@ export function BatchManagement() {
                 <button
                   type="button"
                   className="text-xs text-slate-500"
-                  onClick={() =>
-                    setCalMonth(new Date(calMonth.getFullYear(), calMonth.getMonth() + 1, 1))
-                  }
+                  onClick={() => setCalMonth(new Date(calMonth.getFullYear(), calMonth.getMonth() + 1, 1))}
                 >
                   ›
                 </button>
@@ -623,7 +755,9 @@ export function BatchManagement() {
                     />
                     <div className="min-w-0 flex-1">
                       <div className="truncate text-xs font-semibold text-slate-800">{e.b.tripName}</div>
-                      <div className="text-[10px] text-slate-400">{formatShort(e.b.departureDate)}</div>
+                      <div className="text-[10px] text-slate-400">
+                        {formatShort(e.b.departureDate)} · {e.b.seatsBooked}/{e.b.maxCapacity} pax
+                      </div>
                     </div>
                     <span className={`rounded-full px-2 py-0.5 text-[10px] font-semibold ${statusClass(e.ui)}`}>
                       {e.ui}
@@ -633,46 +767,58 @@ export function BatchManagement() {
               </div>
             </Panel>
 
-            <Panel title="Live Batch Tracking">
-              {liveBatch ? (
-                <div>
-                  <div className="mb-2 text-xs font-semibold text-slate-800">
-                    {liveBatch.b.tripName} · {liveBatch.code}
-                  </div>
-                  <ol className="space-y-2">
-                    {[
-                      { t: "06:00 AM", x: "Batch started", done: true },
-                      { t: "09:30 AM", x: `Trekking · ${liveBatch.b.seatsBooked}/${liveBatch.b.maxCapacity} travellers`, done: true },
-                      { t: "01:00 PM", x: "Lunch break", done: true },
-                      { t: "05:30 PM", x: "Reached campsite", done: liveBatch.ui === "On Trek" },
-                      { t: "Tomorrow", x: "Summit attempt (~3:00 AM)", done: false },
-                    ].map((s) => (
-                      <li key={s.t} className="flex gap-2 text-xs">
-                        <span
-                          className={`mt-1 h-2 w-2 shrink-0 rounded-full ${s.done ? "bg-emerald-500" : "bg-slate-300"}`}
-                        />
-                        <div>
-                          <div className="font-semibold text-slate-700">{s.t}</div>
-                          <div className="text-slate-500">{s.x}</div>
-                        </div>
-                      </li>
-                    ))}
-                  </ol>
+            <Panel title="Live Trek Tracking">
+              {liveBatches.length > 0 ? (
+                <div className="space-y-2">
+                  {liveBatches.map((lb) => (
+                    <button
+                      key={lb.b.id}
+                      type="button"
+                      onClick={() => setSelected(lb.b)}
+                      className="w-full rounded-xl border border-slate-100 bg-slate-50/60 p-2.5 text-left hover:border-sky-200 hover:bg-sky-50/40"
+                    >
+                      <div className="flex items-center justify-between gap-2">
+                        <span className="truncate text-xs font-semibold text-slate-900">
+                          {lb.b.tripName} · {lb.code}
+                        </span>
+                        <span className={`rounded-full px-2 py-0.5 text-[10px] font-semibold ${statusClass(lb.ui)}`}>
+                          {lb.ui}
+                        </span>
+                      </div>
+                      <div className="mt-1 text-[11px] text-slate-600">
+                        {lb.b.seatsBooked}/{lb.b.maxCapacity} pax · Leader: {lb.b.guideName || "Unassigned"}
+                      </div>
+                      <div className="mt-0.5 text-[10px] text-slate-400">
+                        Base: {lb.b.baseCamp || "TBD"} · Transport: {transportLabel(lb.b.transportPlan)}
+                      </div>
+                    </button>
+                  ))}
                 </div>
               ) : (
-                <p className="text-xs text-slate-400">No batches currently on trek</p>
+                <p className="text-xs text-slate-400">
+                  No batches dispatched (`IN_PROGRESS`) or starting today. Dispatch a ready batch from its Command Center.
+                </p>
               )}
             </Panel>
           </div>
 
           <div className="grid gap-2 sm:grid-cols-2 lg:grid-cols-4 xl:grid-cols-8">
             {[
-              { label: "Create New Batch", action: () => canManage && setShowCreate(true), href: null },
-              { label: "Clone Existing Batch", action: null, href: "/trips/bulk" },
-              { label: "Bulk Operations", action: null, href: "/trips/bulk" },
+              {
+                label: "Create New Batch",
+                action: () => {
+                  if (!canManage) return;
+                  setCreateTripId("");
+                  setCreateDepartureDate("");
+                  setShowCreate(true);
+                },
+                href: null,
+              },
+              { label: "Clone / Bulk Ops", action: null, href: "/trips/bulk" },
               { label: "Assign Guide / Staff", action: null, href: "/guides" },
-              { label: "Generate Itinerary", action: null, href: "/trips/itineraries" },
-              { label: "Send Notifications", action: null, href: "/messages" },
+              { label: "Itineraries", action: null, href: "/trips/itineraries" },
+              { label: "Leads Pipeline", action: null, href: "/leads" },
+              { label: "Ops Handoff Desk", action: null, href: "/operations/desk" },
               { label: "Manage Permits", action: null, href: "/operations/permits" },
               { label: "Export Reports", action: exportCsv, href: null },
             ].map((a) =>
@@ -701,13 +847,13 @@ export function BatchManagement() {
         {selected && (
           <BatchDetailPanel
             batch={selected}
-            detail={selectedDetail}
             durationDays={durationFor(selected.tripId)}
             tripCategory={tripById.get(selected.tripId)?.category ?? selected.tripCategory}
-            bookings={selectedBookings}
+            otherBatches={rows}
             canManage={canManage}
             onClose={() => setSelected(null)}
             onEdit={() => setEditBatch(selected)}
+            onMutated={reload}
           />
         )}
       </div>
@@ -719,6 +865,7 @@ export function BatchManagement() {
           detail={editDetail}
           trips={trips.filter((t) => t.bookingType === "FIXED_BATCH" && t.active !== false)}
           presetTripId={createTripId}
+          presetDepartureDate={createDepartureDate}
           guides={guides}
           onClose={() => {
             setShowCreate(false);
@@ -748,9 +895,27 @@ export function BatchManagement() {
   );
 }
 
-function Pipe({ label, value, onClick }: { label: string; value: number; onClick: () => void }) {
+function Pipe({
+  label,
+  value,
+  active,
+  onClick,
+}: {
+  label: string;
+  value: number;
+  active: boolean;
+  onClick: () => void;
+}) {
   return (
-    <button type="button" onClick={onClick} className="rounded-xl border border-slate-200 bg-white px-3 py-2 text-left hover:border-slate-300">
+    <button
+      type="button"
+      onClick={onClick}
+      className={`rounded-xl border px-3 py-2 text-left transition ${
+        active
+          ? "border-sky-400 bg-sky-50/70"
+          : "border-slate-200 bg-white hover:border-slate-300"
+      }`}
+    >
       <div className="text-[11px] font-medium uppercase tracking-wide text-slate-400">{label}</div>
       <div className="text-lg font-semibold tabular-nums text-slate-900">{value}</div>
     </button>
@@ -795,7 +960,13 @@ function SeasonModal({
       }
       onSaved();
     } catch (err) {
-      setError(err instanceof ApiClientError ? err.body.message || "Could not schedule the season" : err instanceof Error ? err.message : "Could not schedule the season");
+      setError(
+        err instanceof ApiClientError
+          ? err.body.message || "Could not schedule the season"
+          : err instanceof Error
+            ? err.message
+            : "Could not schedule the season",
+      );
       setSaving(false);
     }
   }
@@ -805,44 +976,84 @@ function SeasonModal({
       <form onSubmit={submit} className="w-full max-w-lg rounded-2xl bg-white p-6 shadow-xl">
         <div className="mb-4 flex items-center justify-between">
           <h2 className="text-lg font-semibold text-slate-900">Schedule a season</h2>
-          <button type="button" onClick={onClose} className="text-slate-400">✕</button>
+          <button type="button" onClick={onClose} className="text-slate-400">
+            ✕
+          </button>
         </div>
-        <p className="mb-3 text-xs text-slate-500">Creates one open departure per week or month on a group package. Dates that already exist are skipped.</p>
+        <p className="mb-3 text-xs text-slate-500">
+          Creates one open departure per week or month on a group package. Dates that already exist are skipped.
+        </p>
         <label className="block text-xs font-medium text-slate-600">
           Package
-          <select required value={tripId} onChange={(e) => setTripId(e.target.value)} className="mt-1 w-full rounded-lg border border-slate-200 px-3 py-2 text-sm">
+          <select
+            required
+            value={tripId}
+            onChange={(e) => setTripId(e.target.value)}
+            className="mt-1 w-full rounded-lg border border-slate-200 px-3 py-2 text-sm"
+          >
             {trips.map((trip) => (
-              <option key={trip.id} value={trip.id}>{trip.name}</option>
+              <option key={trip.id} value={trip.id}>
+                {trip.name}
+              </option>
             ))}
           </select>
         </label>
         <div className="mt-3 grid grid-cols-2 gap-3">
           <label className="block text-xs font-medium text-slate-600">
             First departure
-            <input type="date" required value={first} onChange={(e) => setFirst(e.target.value)} className="mt-1 w-full rounded-lg border border-slate-200 px-3 py-2 text-sm" />
+            <input
+              type="date"
+              required
+              value={first}
+              onChange={(e) => setFirst(e.target.value)}
+              className="mt-1 w-full rounded-lg border border-slate-200 px-3 py-2 text-sm"
+            />
           </label>
           <label className="block text-xs font-medium text-slate-600">
             Last departure
-            <input type="date" required value={last} onChange={(e) => setLast(e.target.value)} className="mt-1 w-full rounded-lg border border-slate-200 px-3 py-2 text-sm" />
+            <input
+              type="date"
+              required
+              value={last}
+              onChange={(e) => setLast(e.target.value)}
+              className="mt-1 w-full rounded-lg border border-slate-200 px-3 py-2 text-sm"
+            />
           </label>
         </div>
         <div className="mt-3 grid grid-cols-2 gap-3">
           <label className="block text-xs font-medium text-slate-600">
             Repeat
-            <select value={frequency} onChange={(e) => setFrequency(e.target.value as "WEEKLY" | "MONTHLY")} className="mt-1 w-full rounded-lg border border-slate-200 px-3 py-2 text-sm">
+            <select
+              value={frequency}
+              onChange={(e) => setFrequency(e.target.value as "WEEKLY" | "MONTHLY")}
+              className="mt-1 w-full rounded-lg border border-slate-200 px-3 py-2 text-sm"
+            >
               <option value="WEEKLY">Every week</option>
               <option value="MONTHLY">Every month</option>
             </select>
           </label>
           <label className="block text-xs font-medium text-slate-600">
             Seats
-            <input type="number" min={1} required value={capacity} onChange={(e) => setCapacity(e.target.value)} className="mt-1 w-full rounded-lg border border-slate-200 px-3 py-2 text-sm" />
+            <input
+              type="number"
+              min={1}
+              required
+              value={capacity}
+              onChange={(e) => setCapacity(e.target.value)}
+              className="mt-1 w-full rounded-lg border border-slate-200 px-3 py-2 text-sm"
+            />
           </label>
         </div>
         {error && <p className="mt-3 text-sm text-red-700">{error}</p>}
         <div className="mt-4 flex justify-end gap-2">
-          <button type="button" onClick={onClose} className="rounded-lg border border-slate-200 px-3 py-2 text-sm">Cancel</button>
-          <button type="submit" disabled={saving} className="rounded-lg bg-slate-900 px-3 py-2 text-sm font-semibold text-white disabled:opacity-50">
+          <button type="button" onClick={onClose} className="rounded-lg border border-slate-200 px-3 py-2 text-sm">
+            Cancel
+          </button>
+          <button
+            type="submit"
+            disabled={saving}
+            className="rounded-lg bg-slate-900 px-3 py-2 text-sm font-semibold text-white disabled:opacity-50"
+          >
             {saving ? "Scheduling…" : "Create departures"}
           </button>
         </div>
@@ -897,10 +1108,7 @@ function Donut({ slices }: { slices: { name: string; count: number; pct: string;
   );
 }
 
-function buildCalendar(
-  month: Date,
-  enriched: { b: UpcomingBatch; ui: UiBatchStatus }[],
-) {
+function buildCalendar(month: Date, enriched: { b: UpcomingBatch; ui: UiBatchStatus }[]) {
   const y = month.getFullYear();
   const m = month.getMonth();
   const first = new Date(y, m, 1);
@@ -932,6 +1140,7 @@ function BatchFormModal({
   detail,
   trips,
   presetTripId,
+  presetDepartureDate,
   guides,
   onClose,
   onSaved,
@@ -941,15 +1150,16 @@ function BatchFormModal({
   detail: Batch | null;
   trips: Trip[];
   presetTripId?: string;
+  presetDepartureDate?: string;
   guides: Guide[];
   onClose: () => void;
   onSaved: () => void;
 }) {
   const [tripId, setTripId] = useState(batch?.tripId ?? presetTripId ?? trips[0]?.id ?? "");
-  const [departureDate, setDepartureDate] = useState(batch?.departureDate ?? "");
+  const [departureDate, setDepartureDate] = useState(batch?.departureDate ?? presetDepartureDate ?? "");
   const [maxCapacity, setMaxCapacity] = useState(String(batch?.maxCapacity ?? 24));
   const [guideId, setGuideId] = useState(detail?.guideId ?? "");
-  const [transportPlan, setTransportPlan] = useState(detail?.transportPlan ?? "");
+  const [transportPlan, setTransportPlan] = useState(detail?.transportPlan ?? batch?.transportPlan ?? "");
   const [status, setStatus] = useState(batch?.status ?? "OPEN");
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -1013,12 +1223,7 @@ function BatchFormModal({
           {mode === "create" && (
             <label className="block text-xs font-medium text-slate-600">
               Trek / Package
-              <select
-                required
-                value={tripId}
-                onChange={(e) => setTripId(e.target.value)}
-                className={input}
-              >
+              <select required value={tripId} onChange={(e) => setTripId(e.target.value)} className={input}>
                 <option value="">Select trek…</option>
                 {trips.map((t) => (
                   <option key={t.id} value={t.id}>
@@ -1075,7 +1280,7 @@ function BatchFormModal({
             <label className="block text-xs font-medium text-slate-600">
               Status
               <select value={status} onChange={(e) => setStatus(e.target.value)} className={input}>
-                {["OPEN", "READY_FOR_DEPARTURE", "CLOSED", "CANCELLED"].map((s) => (
+                {["OPEN", "READY_FOR_DEPARTURE", "IN_PROGRESS", "CLOSED", "COMPLETED", "CANCELLED"].map((s) => (
                   <option key={s} value={s}>
                     {s}
                   </option>
@@ -1086,9 +1291,7 @@ function BatchFormModal({
         </div>
 
         {error && (
-          <p className="mt-3 rounded-lg border border-red-200 bg-red-50 px-3 py-2 text-sm text-red-700">
-            {error}
-          </p>
+          <p className="mt-3 rounded-lg border border-red-200 bg-red-50 px-3 py-2 text-sm text-red-700">{error}</p>
         )}
 
         <div className="mt-5 flex justify-end gap-2">

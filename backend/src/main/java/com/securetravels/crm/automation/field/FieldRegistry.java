@@ -114,7 +114,7 @@ public final class FieldRegistry {
 
         m.put(ENTITY_BATCH, index(
                 FieldDef.enumsWritable("status", "batches.status",
-                        "OPEN", "CLOSED", "CANCELLED", "READY_FOR_DEPARTURE"),
+                        "OPEN", "CLOSED", "CANCELLED", "READY_FOR_DEPARTURE", "IN_PROGRESS", "COMPLETED"),
                 FieldDef.date("departureDate", "batches.departure_date"),
                 FieldDef.number("seatsBooked", "batches.seats_booked"),
                 FieldDef.number("maxCapacity", "batches.max_capacity"),

@@ -32,7 +32,10 @@ import java.util.UUID;
         })
 public class Batch extends Auditable {
 
-    public enum Status { OPEN, CLOSED, CANCELLED, READY_FOR_DEPARTURE }
+    public enum Status { OPEN, CLOSED, CANCELLED, READY_FOR_DEPARTURE, IN_PROGRESS, COMPLETED }
+    public enum PermitStatus { NOT_STARTED, APPLIED, APPROVED, NOT_REQUIRED }
+    public enum ArrangementStatus { NOT_ARRANGED, PENDING, CONFIRMED }
+    public enum BriefingStatus { PENDING, SENT, COMPLETED }
 
     @Id
     @GeneratedValue(strategy = GenerationType.UUID)
@@ -57,8 +60,54 @@ public class Batch extends Auditable {
     private String transportPlan;
 
     @Enumerated(EnumType.STRING)
-    @Column(nullable = false, length = 20)
+    @Column(nullable = false, length = 25)
     private Status status = Status.OPEN;
+
+    @Column(name = "min_capacity", nullable = false)
+    private int minCapacity = 6;
+
+    @Column(name = "base_camp", length = 120)
+    private String baseCamp;
+
+    @Enumerated(EnumType.STRING)
+    @Column(name = "permit_status", nullable = false, length = 20)
+    private PermitStatus permitStatus = PermitStatus.NOT_STARTED;
+
+    @Enumerated(EnumType.STRING)
+    @Column(name = "hotel_status", nullable = false, length = 20)
+    private ArrangementStatus hotelStatus = ArrangementStatus.NOT_ARRANGED;
+
+    @Enumerated(EnumType.STRING)
+    @Column(name = "transport_status", nullable = false, length = 20)
+    private ArrangementStatus transportStatus = ArrangementStatus.NOT_ARRANGED;
+
+    @Enumerated(EnumType.STRING)
+    @Column(name = "briefing_status", nullable = false, length = 20)
+    private BriefingStatus briefingStatus = BriefingStatus.PENDING;
+
+    @Column(name = "support_staff", columnDefinition = "text")
+    private String supportStaff;
+
+    @Column(name = "rooming_cutoff_date")
+    private LocalDate roomingCutoffDate;
+
+    @Column(name = "payment_cutoff_date")
+    private LocalDate paymentCutoffDate;
+
+    @Column(name = "transport_cutoff_date")
+    private LocalDate transportCutoffDate;
+
+    @Column(name = "departed_at")
+    private Instant departedAt;
+
+    @Column(name = "completed_at")
+    private Instant completedAt;
+
+    @Column(name = "dispatch_notes", columnDefinition = "text")
+    private String dispatchNotes;
+
+    @Column(name = "closeout_notes", columnDefinition = "text")
+    private String closeoutNotes;
 
     /** One-shot latch: set the first time seats/fill cross the configured
      *  capacity-alert threshold (V10). Mirrors tasks.escalation mechanics —
@@ -94,6 +143,24 @@ public class Batch extends Auditable {
     public UUID getGuideId() { return guideId; }
     public String getTransportPlan() { return transportPlan; }
     public Status getStatus() { return status; }
+    public int getMinCapacity() { return minCapacity; }
+    public String getBaseCamp() { return baseCamp; }
+    public PermitStatus getPermitStatus() { return permitStatus; }
+    public ArrangementStatus getHotelStatus() { return hotelStatus; }
+    public ArrangementStatus getTransportStatus() { return transportStatus; }
+    public BriefingStatus getBriefingStatus() { return briefingStatus; }
+    public String getSupportStaff() { return supportStaff; }
+    public LocalDate getRoomingCutoffDate() { return roomingCutoffDate; }
+    public LocalDate getPaymentCutoffDate() { return paymentCutoffDate; }
+    public LocalDate getTransportCutoffDate() { return transportCutoffDate; }
+    public Instant getDepartedAt() { return departedAt; }
+    public Instant getCompletedAt() { return completedAt; }
+    public String getDispatchNotes() { return dispatchNotes; }
+    public String getCloseoutNotes() { return closeoutNotes; }
+
+    public boolean isBelowMinCapacity() {
+        return seatsBooked < Math.min(minCapacity, maxCapacity);
+    }
 
     /** Capacity-alert latch read — non-null once the one-shot threshold alert
      *  has fired (V10). Mirrors tasks.escalation read; see I4 derivation. */
@@ -127,6 +194,20 @@ public class Batch extends Auditable {
     public void setGuideId(UUID guideId) { this.guideId = guideId; }
     public void setTransportPlan(String transportPlan) { this.transportPlan = transportPlan; }
     public void setStatus(Status status) { this.status = status; }
+    public void setMinCapacity(int minCapacity) { this.minCapacity = Math.max(1, minCapacity); }
+    public void setBaseCamp(String baseCamp) { this.baseCamp = baseCamp; }
+    public void setPermitStatus(PermitStatus permitStatus) { this.permitStatus = permitStatus; }
+    public void setHotelStatus(ArrangementStatus hotelStatus) { this.hotelStatus = hotelStatus; }
+    public void setTransportStatus(ArrangementStatus transportStatus) { this.transportStatus = transportStatus; }
+    public void setBriefingStatus(BriefingStatus briefingStatus) { this.briefingStatus = briefingStatus; }
+    public void setSupportStaff(String supportStaff) { this.supportStaff = supportStaff; }
+    public void setRoomingCutoffDate(LocalDate roomingCutoffDate) { this.roomingCutoffDate = roomingCutoffDate; }
+    public void setPaymentCutoffDate(LocalDate paymentCutoffDate) { this.paymentCutoffDate = paymentCutoffDate; }
+    public void setTransportCutoffDate(LocalDate transportCutoffDate) { this.transportCutoffDate = transportCutoffDate; }
+    public void setDepartedAt(Instant departedAt) { this.departedAt = departedAt; }
+    public void setCompletedAt(Instant completedAt) { this.completedAt = completedAt; }
+    public void setDispatchNotes(String dispatchNotes) { this.dispatchNotes = dispatchNotes; }
+    public void setCloseoutNotes(String closeoutNotes) { this.closeoutNotes = closeoutNotes; }
 
     void addSeats(int n) { this.seatsBooked += n; }
     void releaseSeats(int n) { this.seatsBooked = Math.max(0, this.seatsBooked - n); }

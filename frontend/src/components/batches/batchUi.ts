@@ -50,16 +50,19 @@ export function batchCode(b: Pick<UpcomingBatch, "id" | "tripName" | "departureD
 export function uiStatus(b: UpcomingBatch, durationDays = 5): UiBatchStatus {
   const api = (b.status || "").toUpperCase();
   if (api === "CANCELLED") return "Cancelled";
-  if (api === "CLOSED") return "Completed";
+  if (api === "COMPLETED") return "Completed";
+  if (api === "IN_PROGRESS") return "On Trek";
+  if (api === "READY_FOR_DEPARTURE") return "Starting";
 
   const until = daysUntil(b.departureDate);
   const end = until + Math.max(1, durationDays) - 1;
 
   if (until <= 0 && end >= 0) return "On Trek";
-  if (api === "READY_FOR_DEPARTURE" || until === 0) return "Starting";
+  if (until === 0) return "Starting";
   if (until === 1) return "Preparing";
   if (until <= 7 && Number(b.fillPercent) >= 70) return "Confirmed";
-  if (until < 0) return "Completed";
+  if (until < 0 && api !== "OPEN") return "Completed";
+  if (api === "CLOSED" && until >= 0) return "Confirmed";
   return "Upcoming";
 }
 
@@ -89,9 +92,30 @@ export function tabForStatus(s: UiBatchStatus): BatchTab {
   return "upcoming";
 }
 
-export function permitStatus(_b: UpcomingBatch, ui: UiBatchStatus) {
+export function permitStatus(b: UpcomingBatch, ui: UiBatchStatus) {
   if (ui === "Cancelled") return { label: "—", className: "bg-slate-100 text-slate-500" };
-  return { label: "Not tracked", className: "bg-slate-100 text-slate-500" };
+  const raw = (b.permitStatus || "NOT_STARTED").toUpperCase();
+  if (raw === "APPROVED") return { label: "Approved", className: "bg-emerald-50 text-emerald-700" };
+  if (raw === "APPLIED") return { label: "Applied", className: "bg-amber-50 text-amber-700" };
+  if (raw === "NOT_REQUIRED") return { label: "Not Required", className: "bg-slate-100 text-slate-600" };
+  return { label: "Not Started", className: "bg-rose-50 text-rose-700" };
+}
+
+export function arrangementBadge(raw?: string | null) {
+  const s = (raw || "NOT_ARRANGED").toUpperCase();
+  if (s === "CONFIRMED") return { label: "Confirmed", className: "bg-emerald-50 text-emerald-700" };
+  if (s === "PENDING" || s === "SENT") return { label: s === "SENT" ? "Sent" : "Pending", className: "bg-amber-50 text-amber-700" };
+  if (s === "COMPLETED") return { label: "Completed", className: "bg-emerald-50 text-emerald-700" };
+  return { label: "Not Arranged", className: "bg-slate-100 text-slate-500" };
+}
+
+export function cutoffUrgency(iso?: string | null) {
+  if (!iso) return { label: "No cutoff", className: "text-slate-400" };
+  const d = daysUntil(iso);
+  if (d < 0) return { label: `${formatShort(iso)} (Overdue)`, className: "font-semibold text-rose-600" };
+  if (d === 0) return { label: `${formatShort(iso)} (Today)`, className: "font-semibold text-amber-700" };
+  if (d <= 3) return { label: `${formatShort(iso)} (${d}d)`, className: "font-semibold text-amber-700" };
+  return { label: formatShort(iso), className: "text-slate-700" };
 }
 
 export function transportLabel(plan?: string | null) {

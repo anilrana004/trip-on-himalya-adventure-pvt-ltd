@@ -89,6 +89,10 @@ public interface BookingRepository extends JpaRepository<Booking, UUID> {
 
     boolean existsByLeadId(UUID leadId);
 
+    List<Booking> findByLeadIdOrderByCreatedAtDesc(UUID leadId);
+
+    List<Booking> findByBatchIdOrderByCreatedAtAsc(UUID batchId);
+
     long countByAccountIdAndStatusIn(UUID accountId, List<Booking.Status> statuses);
 
     List<Booking> findTop5ByAccountIdOrderByCreatedAtDesc(UUID accountId);

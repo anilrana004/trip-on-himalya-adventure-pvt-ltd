@@ -9,6 +9,8 @@ import com.securetravels.crm.common.exception.ForbiddenException;
 import com.securetravels.crm.common.exception.NotFoundException;
 import com.securetravels.crm.common.util.XssSanitizer;
 import com.securetravels.crm.document.ComplianceService;
+import com.securetravels.crm.lead.Lead;
+import com.securetravels.crm.lead.LeadRepository;
 import com.securetravels.crm.trip.dto.BatchGenerateRequest;
 import com.securetravels.crm.trip.dto.BatchGenerateResponse;
 import com.securetravels.crm.trip.dto.BatchRecurrence;
@@ -47,16 +49,20 @@ public class TripService {
     private final AuditService auditService;
     private final ComplianceService complianceService;
     private final AppProperties props;
+    private final LeadRepository leads;
+    private final BatchWaitlistRepository waitlists;
 
     public TripService(TripRepository trips, BatchRepository batches, VendorRepository vendors,
                        AuditService auditService, ComplianceService complianceService,
-                       AppProperties props) {
+                       AppProperties props, LeadRepository leads, BatchWaitlistRepository waitlists) {
         this.trips = trips;
         this.batches = batches;
         this.vendors = vendors;
         this.auditService = auditService;
         this.complianceService = complianceService;
         this.props = props;
+        this.leads = leads;
+        this.waitlists = waitlists;
     }
 
     @Transactional
@@ -290,9 +296,22 @@ public class TripService {
         Map<UUID, Trip> tripCache = new HashMap<>();
         Map<UUID, String> guideCache = new HashMap<>();
         int amber = props.getCapacity().getAlertFillPercent();
+
+        List<Batch> capped = rows.size() > cap ? rows.subList(0, cap) : rows;
+        List<UUID> batchIds = capped.stream().map(Batch::getId).toList();
+        List<Lead> activeLeads = batchIds.isEmpty() ? List.of() : leads.findActivePipelineLeads(null);
+        List<BatchWaitlist> waitingRows = batchIds.isEmpty()
+                ? List.of()
+                : waitlists.findByBatchIdInAndStatusIn(batchIds,
+                        List.of(BatchWaitlist.Status.WAITING, BatchWaitlist.Status.OFFERED));
+
+        Map<UUID, List<BatchWaitlist>> waitlistByBatch = new HashMap<>();
+        for (BatchWaitlist w : waitingRows) {
+            waitlistByBatch.computeIfAbsent(w.getBatchId(), k -> new ArrayList<>()).add(w);
+        }
+
         List<UpcomingBatchResponse> out = new ArrayList<>();
-        for (Batch b : rows) {
-            if (out.size() >= cap) break;
+        for (Batch b : capped) {
             Trip trip = tripCache.computeIfAbsent(b.getTripId(),
                     id -> trips.findById(id).orElse(null));
             if (trip == null) continue;
@@ -301,14 +320,58 @@ public class TripService {
                 guideName = guideCache.computeIfAbsent(b.getGuideId(),
                         id -> vendors.findById(id).map(Vendor::getName).orElse(null));
             }
+            long matchedLeadCount = 0;
+            int matchedLeadSeats = 0;
+            for (Lead l : activeLeads) {
+                if (leadMatchesBatch(l, b, trip)) {
+                    matchedLeadCount++;
+                    matchedLeadSeats += Math.max(1, l.getNumPersons());
+                }
+            }
+            List<BatchWaitlist> wl = waitlistByBatch.getOrDefault(b.getId(), List.of());
+            int waitlistSeats = wl.stream().mapToInt(BatchWaitlist::getNumSeats).sum();
+
             int fill = b.fillPercent();
             out.add(new UpcomingBatchResponse(
                     b.getId(), trip.getId(), trip.getName(), trip.getCategory(),
                     b.getDepartureDate(), b.getMaxCapacity(), b.getSeatsBooked(),
                     b.seatsAvailable(), fill, CapacityColor.of(fill, amber),
-                    guideName, b.getStatus()));
+                    guideName, b.getStatus(),
+                    b.getTransportPlan(), b.getMinCapacity(), b.getBaseCamp(),
+                    b.getPermitStatus(), b.getHotelStatus(), b.getTransportStatus(),
+                    b.getBriefingStatus(),
+                    matchedLeadCount, matchedLeadSeats, wl.size(), waitlistSeats));
         }
         return out;
+    }
+
+    static boolean leadMatchesBatch(Lead l, Batch b, Trip trip) {
+        if (b.getId().equals(l.getPreferredBatchId())) {
+            return true;
+        }
+        if (l.getPreferredBatchId() != null) {
+            return false;
+        }
+        boolean tripMatches = trip.getId().equals(l.getTripId())
+                || (l.getTripId() == null && destinationMatchesTrip(l.getDestination(), trip.getName()));
+        if (!tripMatches) {
+            return false;
+        }
+        if (l.getTravelDate() == null) {
+            return false;
+        }
+        long delta = Math.abs(l.getTravelDate().toEpochDay() - b.getDepartureDate().toEpochDay());
+        int flex = Math.max(0, l.getDateFlexibilityDays());
+        return delta <= flex;
+    }
+
+    static boolean destinationMatchesTrip(String destination, String tripName) {
+        if (destination == null || destination.isBlank() || tripName == null || tripName.isBlank()) {
+            return false;
+        }
+        String d = destination.trim().toLowerCase(Locale.ROOT);
+        String t = tripName.trim().toLowerCase(Locale.ROOT);
+        return t.contains(d) || d.contains(t);
     }
 
     @Transactional
@@ -370,6 +433,12 @@ public class TripService {
                             + complianceService.readyThresholdPercent() + "%). Pending: " + summary.remainingItems()
                             + " verified items short of the gate.");
                 }
+            }
+            if (request.status() == Batch.Status.IN_PROGRESS && batch.getDepartedAt() == null) {
+                batch.setDepartedAt(java.time.Instant.now());
+            }
+            if (request.status() == Batch.Status.COMPLETED && batch.getCompletedAt() == null) {
+                batch.setCompletedAt(java.time.Instant.now());
             }
             auditService.record("BATCH", batch.getId(), AuditAction.STATUS_CHANGE, "status",
                     batch.getStatus().name(), request.status().name());

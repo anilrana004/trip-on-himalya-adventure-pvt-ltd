@@ -65,8 +65,14 @@ public class Lead extends Auditable {
     @Column(name = "trip_id")
     private UUID tripId;
 
+    @Column(name = "preferred_batch_id")
+    private UUID preferredBatchId;
+
     @Column(name = "travel_date")
     private LocalDate travelDate;
+
+    @Column(name = "date_flexibility_days", nullable = false)
+    private int dateFlexibilityDays = 7;
 
     @Column(name = "num_persons", nullable = false)
     private int numPersons = 1;
@@ -208,7 +214,9 @@ public class Lead extends Auditable {
     public Source getSource() { return source; }
     public String getDestination() { return destination; }
     public UUID getTripId() { return tripId; }
+    public UUID getPreferredBatchId() { return preferredBatchId; }
     public LocalDate getTravelDate() { return travelDate; }
+    public int getDateFlexibilityDays() { return dateFlexibilityDays; }
     public int getNumPersons() { return numPersons; }
     public BigDecimal getBudget() { return budget; }
     public UUID getOwnerId() { return ownerId; }
@@ -253,7 +261,11 @@ public class Lead extends Auditable {
     public void setSource(Source source) { this.source = source; }
     public void setDestination(String destination) { this.destination = destination; }
     public void setTripId(UUID tripId) { this.tripId = tripId; }
+    public void setPreferredBatchId(UUID preferredBatchId) { this.preferredBatchId = preferredBatchId; }
     public void setTravelDate(LocalDate travelDate) { this.travelDate = travelDate; }
+    public void setDateFlexibilityDays(int dateFlexibilityDays) {
+        this.dateFlexibilityDays = Math.max(0, Math.min(90, dateFlexibilityDays));
+    }
     public void setNumPersons(int numPersons) { this.numPersons = numPersons; }
     public void setBudget(BigDecimal budget) { this.budget = budget; }
     public void setOwnerId(UUID ownerId) { this.ownerId = ownerId; }

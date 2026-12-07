@@ -257,4 +257,25 @@ public interface LeadRepository extends JpaRepository<Lead, UUID> {
                                              @Param("quietBefore") Instant quietBefore,
                                              @Param("search") String search,
                                              Pageable pageable);
+
+    @Query("""
+            select l from Lead l
+            where l.deletedAt is null
+              and l.status not in (com.securetravels.crm.lead.Lead.Status.LOST,
+                                   com.securetravels.crm.lead.Lead.Status.BOOKING_CONFIRMED)
+              and (:ownerId is null or l.ownerId = :ownerId)
+            order by case when l.travelDate is null then 1 else 0 end asc,
+                     l.travelDate asc,
+                     l.createdAt desc
+            """)
+    List<Lead> findActivePipelineLeads(@Param("ownerId") UUID ownerId);
+
+    @Query("""
+            select l from Lead l
+            where l.deletedAt is null
+              and l.preferredBatchId in :batchIds
+              and l.status not in (com.securetravels.crm.lead.Lead.Status.LOST,
+                                   com.securetravels.crm.lead.Lead.Status.BOOKING_CONFIRMED)
+            """)
+    List<Lead> findActiveByPreferredBatchIds(@Param("batchIds") List<UUID> batchIds);
 }

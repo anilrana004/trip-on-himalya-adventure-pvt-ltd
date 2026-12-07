@@ -233,6 +233,7 @@ export function LeadsManagement() {
   const [heatFilter, setHeatFilter] = useState("");
   const [statusFilter, setStatusFilter] = useState("");
   const [ownerFilter, setOwnerFilter] = useState("");
+  const [batchFilter, setBatchFilter] = useState<"all" | "with-date" | "batch-assigned" | "needs-batch" | "booked">("all");
   const [periodAll, setPeriodAll] = useState(false);
   /** Day-by-day created_at filter (YYYY-MM-DD). Empty = month / all. */
   const [dayFilter, setDayFilter] = useState("");
@@ -361,6 +362,19 @@ export function LeadsManagement() {
     const t = setTimeout(() => void load(), 200);
     return () => clearTimeout(t);
   }, [load]);
+
+  const visibleLeads = useMemo(() => {
+    if (batchFilter === "all") return leads;
+    return leads.filter((l) => {
+      if (batchFilter === "with-date") return Boolean(l.travelDate);
+      if (batchFilter === "batch-assigned") return Boolean(l.preferredBatchId);
+      if (batchFilter === "needs-batch")
+        return l.status !== "LOST" && l.status !== "BOOKING_CONFIRMED" && !l.activeBookingId && !l.preferredBatchId;
+      if (batchFilter === "booked")
+        return l.status === "BOOKING_CONFIRMED" || Boolean(l.activeBookingId);
+      return true;
+    });
+  }, [leads, batchFilter]);
 
   const handleStatusChange = useCallback(
     async (id: string, payload: LeadStatusPayload) => {
@@ -833,6 +847,34 @@ export function LeadsManagement() {
               </div>
             )}
 
+            <div className="flex flex-wrap items-center gap-1.5 border-b border-slate-100 bg-slate-50/40 px-4 py-2 text-xs">
+              <span className="mr-1 text-[11px] font-semibold uppercase tracking-wide text-slate-400">
+                Date &amp; Batch Readiness:
+              </span>
+              {(
+                [
+                  ["all", "All"],
+                  ["needs-batch", "Needs Batch Match"],
+                  ["with-date", "Has Travel Date"],
+                  ["batch-assigned", "Assigned to Batch"],
+                  ["booked", "Converted / Booked"],
+                ] as const
+              ).map(([key, label]) => (
+                <button
+                  key={key}
+                  type="button"
+                  onClick={() => setBatchFilter(key)}
+                  className={`rounded-full px-2.5 py-1 text-[11px] font-semibold transition ${
+                    batchFilter === key
+                      ? "bg-sky-600 text-white"
+                      : "border border-slate-200 bg-white text-slate-600 hover:bg-slate-100"
+                  }`}
+                >
+                  {label}
+                </button>
+              ))}
+            </div>
+
             {selected.size > 0 && (
               <div className="flex flex-wrap items-center gap-3 border-b border-sky-100 bg-sky-50 px-4 py-2 text-xs text-sky-800">
                 <span className="font-semibold">{selected.size} selected</span>
@@ -867,10 +909,10 @@ export function LeadsManagement() {
 
             <div className="space-y-3 p-3 md:hidden">
               {loading && <p className="py-8 text-center text-sm text-slate-400">Loading leads…</p>}
-              {!loading && leads.length === 0 && (
+              {!loading && visibleLeads.length === 0 && (
                 <p className="py-8 text-center text-sm text-slate-400">No leads in this view</p>
               )}
-              {leads.map((lead) => {
+              {visibleLeads.map((lead) => {
                 const trip = lead.tripId ? tripsById.get(lead.tripId) : undefined;
                 const status = lead.status ?? "NEW";
                 const id = lead.id as string;
@@ -926,27 +968,29 @@ export function LeadsManagement() {
             </div>
 
             <div className="hidden overflow-x-auto md:block">
-              <table className="w-full min-w-[1080px] table-fixed border-collapse text-left text-sm">
+              <table className="w-full min-w-[1160px] table-fixed border-collapse text-left text-sm">
                 <colgroup>
                   <col className="w-10" />
-                  <col className="w-[16%]" />
-                  <col className="w-[10%]" />
-                  <col className="w-[14%]" />
-                  <col className="w-[11%]" />
-                  <col className="w-[7%]" />
+                  <col className="w-[15%]" />
+                  <col className="w-[9%]" />
+                  <col className="w-[13%]" />
                   <col className="w-[12%]" />
                   <col className="w-[10%]" />
+                  <col className="w-[6%]" />
                   <col className="w-[11%]" />
-                  <col className="w-[140px]" />
+                  <col className="w-[9%]" />
+                  <col className="w-[9%]" />
+                  <col className="w-[165px]" />
                 </colgroup>
                 <thead className="bg-slate-50 text-[11px] uppercase tracking-wide text-slate-400">
                   <tr>
                     <th className="px-3 py-3">
-                      <input type="checkbox" checked={leads.length > 0 && selected.size === leads.length} onChange={toggleAll} />
+                      <input type="checkbox" checked={visibleLeads.length > 0 && selected.size === visibleLeads.length} onChange={toggleAll} />
                     </th>
                     <th className="px-3 py-3 whitespace-nowrap">Name</th>
                     <th className="px-3 py-3 whitespace-nowrap">Source</th>
                     <th className="px-3 py-3 whitespace-nowrap">Trek interest</th>
+                    <th className="px-3 py-3 whitespace-nowrap">Travel Date &amp; Batch</th>
                     <th className="px-3 py-3 whitespace-nowrap">Stage</th>
                     <th className="px-3 py-3 whitespace-nowrap">Score</th>
                     <th className="px-3 py-3 whitespace-nowrap">Assigned to</th>
@@ -958,19 +1002,19 @@ export function LeadsManagement() {
                 <tbody>
                   {loading && (
                     <tr>
-                      <td colSpan={10} className="px-4 py-10 text-center text-slate-400">
+                      <td colSpan={11} className="px-4 py-10 text-center text-slate-400">
                         Loading leads…
                       </td>
                     </tr>
                   )}
-                  {!loading && leads.length === 0 && (
+                  {!loading && visibleLeads.length === 0 && (
                     <tr>
-                      <td colSpan={10} className="px-4 py-10 text-center text-slate-400">
+                      <td colSpan={11} className="px-4 py-10 text-center text-slate-400">
                         No leads in this view
                       </td>
                     </tr>
                   )}
-                  {leads.map((lead) => {
+                  {visibleLeads.map((lead) => {
                     const trip = lead.tripId ? tripsById.get(lead.tripId) : undefined;
                     const status = lead.status ?? "NEW";
                     const score = leadScore(lead);
@@ -1004,6 +1048,27 @@ export function LeadsManagement() {
                         </td>
                         <td className="px-3 py-3 align-middle text-slate-700">
                           <span className="line-clamp-2">{trip?.name || lead.destination || "—"}</span>
+                          <span className="text-[11px] text-slate-400">{lead.numPersons ?? 1} pax</span>
+                        </td>
+                        <td className="px-3 py-3 align-middle text-xs">
+                          {lead.activeBookingRef ? (
+                            <span className="inline-flex rounded-full bg-emerald-50 px-2 py-0.5 text-[11px] font-semibold text-emerald-700">
+                              {lead.activeBookingRef} · {lead.activeBookingStatus}
+                            </span>
+                          ) : lead.preferredBatchDate ? (
+                            <div>
+                              <span className="inline-flex rounded-full bg-sky-50 px-2 py-0.5 text-[11px] font-semibold text-sky-700">
+                                Batch {lead.preferredBatchDate}
+                              </span>
+                            </div>
+                          ) : lead.travelDate ? (
+                            <div>
+                              <div className="font-medium text-slate-800">{lead.travelDate}</div>
+                              <div className="text-[10px] text-amber-700">Ready · needs batch</div>
+                            </div>
+                          ) : (
+                            <span className="text-slate-400">No date set</span>
+                          )}
                         </td>
                         <td className="px-3 py-3 align-middle">
                           <span className={`inline-flex rounded-full px-2 py-0.5 text-[11px] font-semibold whitespace-nowrap ${STAGE_STYLE[status]}`}>
@@ -1039,17 +1104,21 @@ export function LeadsManagement() {
                         </td>
                         <td className="px-3 py-3 align-middle" onClick={(e) => e.stopPropagation()}>
                           <div className="flex flex-wrap gap-1">
+                            {status !== "LOST" && status !== "BOOKING_CONFIRMED" && (
+                              <button
+                                type="button"
+                                onClick={() => setSelectedId(id)}
+                                className="rounded-md bg-sky-600 px-2 py-1 text-[11px] font-semibold whitespace-nowrap text-white hover:bg-sky-700"
+                              >
+                                Push Batch
+                              </button>
+                            )}
                             <a href={`tel:${lead.mobileNumber}`} className="rounded-md border px-2 py-1 text-[11px] font-semibold whitespace-nowrap text-slate-600">
                               Call
                             </a>
                             {wa && (
                               <a href={wa} target="_blank" rel="noreferrer" className="rounded-md border border-emerald-200 px-2 py-1 text-[11px] font-semibold whitespace-nowrap text-emerald-700">
                                 WA
-                              </a>
-                            )}
-                            {lead.email && (
-                              <a href={`mailto:${lead.email}`} className="rounded-md border px-2 py-1 text-[11px] font-semibold whitespace-nowrap text-slate-600">
-                                Email
                               </a>
                             )}
                           </div>

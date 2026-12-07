@@ -320,7 +320,7 @@ class LeadSliceIT extends BaseIT {
         map.put("destination", "Kedarnath");
         map.put("numPersons", persons);
         map.put("budget", 15000);
-        map.put("travelDate", "2026-12-24");
+        map.put("travelDate", java.time.LocalDate.now().plusDays(120).toString());
         map.put("consentGiven", true);
         return map;
     }

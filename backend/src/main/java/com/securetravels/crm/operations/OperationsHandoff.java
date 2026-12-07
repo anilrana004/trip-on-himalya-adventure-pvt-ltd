@@ -111,6 +111,8 @@ public class OperationsHandoff extends Auditable {
 
     public void setHotelStatus(HandoffStatus hotelStatus) { this.hotelStatus = hotelStatus; }
     public void setTransportStatus(HandoffStatus transportStatus) { this.transportStatus = transportStatus; }
+    public void setBatchId(UUID batchId) { this.batchId = batchId; }
+    public void setTravelDate(LocalDate travelDate) { this.travelDate = travelDate; }
     public void setGuideId(UUID guideId) { this.guideId = guideId; }
     public void setDriverId(UUID driverId) { this.driverId = driverId; }
     public void setHotelVendorId(UUID hotelVendorId) { this.hotelVendorId = hotelVendorId; }

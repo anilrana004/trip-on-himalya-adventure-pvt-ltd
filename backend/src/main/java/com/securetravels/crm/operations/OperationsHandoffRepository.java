@@ -14,6 +14,8 @@ public interface OperationsHandoffRepository extends JpaRepository<OperationsHan
 
     List<OperationsHandoff> findAllByOrderByCreatedAtDesc();
 
+    List<OperationsHandoff> findByBatchId(UUID batchId);
+
     /** Next sequential reference number for a given OPS-YYYY- prefix. */
     long countByOpsRefStartingWith(String prefix);
 }

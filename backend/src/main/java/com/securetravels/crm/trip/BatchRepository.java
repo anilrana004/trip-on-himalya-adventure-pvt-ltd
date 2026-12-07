@@ -56,4 +56,13 @@ public interface BatchRepository extends JpaRepository<Batch, UUID> {
             order by b.departureDate asc
             """)
     List<Batch> findInWindow(@Param("from") LocalDate from, @Param("to") LocalDate to);
+
+    @Query("""
+            select b from Batch b
+            where b.departureDate >= :from
+              and b.status in (com.securetravels.crm.trip.Batch.Status.OPEN,
+                               com.securetravels.crm.trip.Batch.Status.CLOSED)
+            order by b.departureDate asc
+            """)
+    List<Batch> findActiveUpcoming(@Param("from") LocalDate from);
 }
