@@ -104,6 +104,11 @@ export function LeadDetailDrawer({
     setTab("work");
     setWorkedHere(false);
     bodyRef.current?.scrollTo({ top: 0 });
+    if (!/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(leadId)) {
+      setError("This lead link is invalid.");
+      setLead(null);
+      return;
+    }
     api
       .getLead(leadId)
       .then((l) => {

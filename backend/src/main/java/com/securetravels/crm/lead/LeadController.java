@@ -48,6 +48,14 @@ import java.util.UUID;
 @RequestMapping("/api/leads")
 public class LeadController {
 
+    /**
+     * Only UUID-shaped segments bind to {@code /{id}}. Reserved collection paths
+     * ({@code work-queue}, {@code sources}, …) must never fall into the detail
+     * handler as a type-mismatch 400 — that is what blanked the team call queue.
+     */
+    private static final String ID =
+            "{id:[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}}";
+
     private final LeadService leadService;
 
     public LeadController(LeadService leadService) {
@@ -118,7 +126,7 @@ public class LeadController {
 
     @Operation(summary = "Mark the lead's scheduled follow-up completed (does not change lead stage)",
             security = @SecurityRequirement(name = "bearerAuth"))
-    @PostMapping(path = "/{id}/follow-ups/complete", consumes = MediaType.APPLICATION_JSON_VALUE,
+    @PostMapping(path = "/" + ID + "/follow-ups/complete", consumes = MediaType.APPLICATION_JSON_VALUE,
             produces = MediaType.APPLICATION_JSON_VALUE)
     @PreAuthorize("hasAnyRole('SALES', 'MANAGER', 'ADMIN', 'CEO')")
     public LeadResponse completeFollowUp(@PathVariable UUID id,
@@ -129,7 +137,7 @@ public class LeadController {
 
     @Operation(summary = "Reschedule the lead's follow-up date+time",
             security = @SecurityRequirement(name = "bearerAuth"))
-    @PostMapping(path = "/{id}/follow-ups/reschedule", consumes = MediaType.APPLICATION_JSON_VALUE,
+    @PostMapping(path = "/" + ID + "/follow-ups/reschedule", consumes = MediaType.APPLICATION_JSON_VALUE,
             produces = MediaType.APPLICATION_JSON_VALUE)
     @PreAuthorize("hasAnyRole('SALES', 'MANAGER', 'ADMIN', 'CEO')")
     public LeadResponse rescheduleFollowUp(@PathVariable UUID id,
@@ -139,7 +147,7 @@ public class LeadController {
     }
 
     @Operation(summary = "Get one lead", security = @SecurityRequirement(name = "bearerAuth"))
-    @GetMapping(path = "/{id}", produces = MediaType.APPLICATION_JSON_VALUE)
+    @GetMapping(path = "/" + ID, produces = MediaType.APPLICATION_JSON_VALUE)
     @PreAuthorize("isAuthenticated()")
     public LeadResponse get(@PathVariable UUID id, @CurrentUser UserPrincipal caller) {
         return leadService.get(id, caller);
@@ -147,7 +155,7 @@ public class LeadController {
 
     @Operation(summary = "Archive (soft-delete) a lead — managers/admins; bookings remain linked",
             security = @SecurityRequirement(name = "bearerAuth"))
-    @DeleteMapping(path = "/{id}")
+    @DeleteMapping(path = "/" + ID)
     @ResponseStatus(HttpStatus.NO_CONTENT)
     @PreAuthorize("hasAnyRole('MANAGER', 'ADMIN', 'CEO')")
     public void delete(@PathVariable UUID id,
@@ -158,7 +166,7 @@ public class LeadController {
 
     @Operation(summary = "Restore an archived lead (admin/CEO)",
             security = @SecurityRequirement(name = "bearerAuth"))
-    @PostMapping(path = "/{id}/restore", produces = MediaType.APPLICATION_JSON_VALUE)
+    @PostMapping(path = "/" + ID + "/restore", produces = MediaType.APPLICATION_JSON_VALUE)
     @PreAuthorize("hasAnyRole('ADMIN', 'CEO')")
     public LeadResponse restore(@PathVariable UUID id, @CurrentUser UserPrincipal caller) {
         return leadService.restore(id, caller);
@@ -166,7 +174,7 @@ public class LeadController {
 
     @Operation(summary = "Edit lead fields (heat recomputed, per-field audit)",
             security = @SecurityRequirement(name = "bearerAuth"))
-    @PatchMapping(path = "/{id}", produces = MediaType.APPLICATION_JSON_VALUE)
+    @PatchMapping(path = "/" + ID, produces = MediaType.APPLICATION_JSON_VALUE)
     @PreAuthorize("hasAnyRole('SALES', 'MANAGER', 'ADMIN', 'CEO')")
     public LeadResponse update(@PathVariable UUID id,
                                @Valid @RequestBody LeadUpdateRequest request,
@@ -176,7 +184,7 @@ public class LeadController {
 
     @Operation(summary = "Lead activity timeline (from audit_log)",
             security = @SecurityRequirement(name = "bearerAuth"))
-    @GetMapping(path = "/{id}/activity", produces = MediaType.APPLICATION_JSON_VALUE)
+    @GetMapping(path = "/" + ID + "/activity", produces = MediaType.APPLICATION_JSON_VALUE)
     @PreAuthorize("isAuthenticated()")
     public List<LeadActivityResponse> activity(@PathVariable UUID id, @CurrentUser UserPrincipal caller) {
         return leadService.activity(id, caller);
@@ -184,7 +192,7 @@ public class LeadController {
 
     @Operation(summary = "Log a call attempt (count + last contacted; managers see the trail)",
             security = @SecurityRequirement(name = "bearerAuth"))
-    @PostMapping(path = "/{id}/calls", consumes = MediaType.APPLICATION_JSON_VALUE,
+    @PostMapping(path = "/" + ID + "/calls", consumes = MediaType.APPLICATION_JSON_VALUE,
             produces = MediaType.APPLICATION_JSON_VALUE)
     @ResponseStatus(HttpStatus.CREATED)
     @PreAuthorize("hasAnyRole('SALES', 'MANAGER', 'ADMIN', 'CEO')")
@@ -196,7 +204,7 @@ public class LeadController {
 
     @Operation(summary = "List call attempts on a lead",
             security = @SecurityRequirement(name = "bearerAuth"))
-    @GetMapping(path = "/{id}/calls", produces = MediaType.APPLICATION_JSON_VALUE)
+    @GetMapping(path = "/" + ID + "/calls", produces = MediaType.APPLICATION_JSON_VALUE)
     @PreAuthorize("isAuthenticated()")
     public List<LeadCallAttemptResponse> listCalls(@PathVariable UUID id, @CurrentUser UserPrincipal caller) {
         return leadService.listCalls(id, caller);
@@ -204,7 +212,7 @@ public class LeadController {
 
     @Operation(summary = "Change lead status (audited; LOST requires lostReason)",
             security = @SecurityRequirement(name = "bearerAuth"))
-    @PatchMapping(path = "/{id}/status", produces = MediaType.APPLICATION_JSON_VALUE)
+    @PatchMapping(path = "/" + ID + "/status", produces = MediaType.APPLICATION_JSON_VALUE)
     @PreAuthorize("hasAnyRole('SALES', 'MANAGER', 'ADMIN', 'CEO')")
     public LeadResponse updateStatus(@PathVariable UUID id,
                                      @Valid @RequestBody LeadStatusRequest request,

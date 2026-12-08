@@ -283,7 +283,7 @@ export function LeadsManagement() {
 
   useEffect(() => {
     const focus = searchParams.get("focus");
-    if (focus) setSelectedId(focus);
+    if (focus && isUuid(focus)) setSelectedId(focus);
     const status = searchParams.get("status");
     if (status) {
       setStatusFilter(status.toUpperCase());

@@ -93,8 +93,8 @@ class LeadWorkQueueAndJourneyIT extends BaseIT {
         m.scheduleFollowUp(Instant.now().minus(1, ChronoUnit.DAYS));
         leadRepository.save(m);
 
-        // --- Work queue: own book, priority order, one bucket per lead.
-        JsonNode q = getJson("/api/leads/work-queue", ravi);
+        // --- Work queue: canonical desk path (never under /api/leads/{id}).
+        JsonNode q = getJson("/api/work/call-queue", ravi);
         assertThat(q.get("scope").asText()).isEqualTo("SELF");
         JsonNode c = q.get("counts");
         assertThat(c.get("firstCallLate").asInt()).isEqualTo(1);
@@ -114,28 +114,36 @@ class LeadWorkQueueAndJourneyIT extends BaseIT {
                 today.toString(), quoted.toString());
 
         // Sales cannot widen the scope by passing someone else's id.
-        JsonNode spoof = getJson("/api/leads/work-queue", ravi, "ownerId", meeraId.toString());
+        JsonNode spoof = getJson("/api/work/call-queue", ravi, "ownerId", meeraId.toString());
         assertThat(spoof.get("counts").get("total").asInt()).isEqualTo(5);
 
-        JsonNode team = getJson("/api/leads/work-queue", manager);
+        JsonNode team = getJson("/api/work/call-queue", manager);
         assertThat(team.get("scope").asText()).isEqualTo("TEAM");
         assertThat(team.get("counts").get("total").asInt()).isEqualTo(6);
         assertThat(team.get("counts").get("overdue").asInt()).isEqualTo(2);
-        JsonNode overdueOnly = getJson("/api/leads/work-queue", manager, "bucket", "overdue");
+        JsonNode overdueOnly = getJson("/api/work/call-queue", manager, "bucket", "overdue");
         assertThat(overdueOnly.get("items")).hasSize(2);
-        JsonNode meeraOnly = getJson("/api/leads/work-queue", manager, "ownerId", meeraId.toString());
+        JsonNode meeraOnly = getJson("/api/work/call-queue", manager, "ownerId", meeraId.toString());
         assertThat(meeraOnly.get("counts").get("total").asInt()).isEqualTo(1);
 
-        // HubSpot-style: garbage / "all" owner tokens never 400 the desk — they mean whole team.
-        JsonNode garbage = getJson("/api/leads/work-queue", manager, "ownerId", "not-a-uuid");
+        // Legacy alias still works; garbage owner tokens never 400 the desk.
+        JsonNode legacy = getJson("/api/leads/work-queue", manager);
+        assertThat(legacy.get("scope").asText()).isEqualTo("TEAM");
+        JsonNode garbage = getJson("/api/work/call-queue", manager, "ownerId", "not-a-uuid");
         assertThat(garbage.get("scope").asText()).isEqualTo("TEAM");
         assertThat(garbage.get("counts").get("total").asInt()).isEqualTo(6);
-        JsonNode allToken = getJson("/api/leads/work-queue", manager, "ownerId", "all");
+        JsonNode allToken = getJson("/api/work/call-queue", manager, "ownerId", "all");
         assertThat(allToken.get("scope").asText()).isEqualTo("TEAM");
-        JsonNode unassigned = getJson("/api/leads/work-queue", manager, "ownerId", "unassigned");
+        JsonNode unassigned = getJson("/api/work/call-queue", manager, "ownerId", "unassigned");
         assertThat(unassigned.get("scope").asText()).isEqualTo("UNASSIGNED");
 
-        mockMvc.perform(get("/api/leads/work-queue").param("bucket", "nope")
+        // Reserved word must not bind as lead id (the old Team call queue blanking bug).
+        mockMvc.perform(get("/api/leads/work-queue").header("Authorization", authHeader(manager)))
+                .andExpect(status().isOk());
+        mockMvc.perform(get("/api/leads/not-a-uuid").header("Authorization", authHeader(manager)))
+                .andExpect(status().isNotFound());
+
+        mockMvc.perform(get("/api/work/call-queue").param("bucket", "nope")
                         .header("Authorization", authHeader(ravi)))
                 .andExpect(status().isBadRequest());
 
@@ -150,7 +158,7 @@ class LeadWorkQueueAndJourneyIT extends BaseIT {
                         .contentType(MediaType.APPLICATION_JSON)
                         .content("{\"status\":\"INTERESTED\"}"))
                 .andExpect(status().isOk());
-        JsonNode after = getJson("/api/leads/work-queue", ravi);
+        JsonNode after = getJson("/api/work/call-queue", ravi);
         assertThat(after.get("counts").get("firstCallLate").asInt()).isZero();
 
         // --- Journey: own cohort.
@@ -196,7 +204,7 @@ class LeadWorkQueueAndJourneyIT extends BaseIT {
                 .andExpect(status().isBadRequest());
         mockMvc.perform(get("/api/dashboard/lead-journey").header("Authorization", authHeader(ops)))
                 .andExpect(status().isForbidden());
-        mockMvc.perform(get("/api/leads/work-queue").header("Authorization", authHeader(ops)))
+        mockMvc.perform(get("/api/work/call-queue").header("Authorization", authHeader(ops)))
                 .andExpect(status().isForbidden());
     }
 }

@@ -61,7 +61,13 @@ export default function LeadDetailPage() {
   }, [id]);
 
   useEffect(() => {
-    if (id) load();
+    if (!id) return;
+    if (!/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(id)) {
+      setError("This lead link is invalid.");
+      setLoading(false);
+      return;
+    }
+    void load();
   }, [id, load]);
 
   const trip = useMemo(() => (lead?.tripId ? tripsById.get(lead.tripId) : undefined), [lead, tripsById]);

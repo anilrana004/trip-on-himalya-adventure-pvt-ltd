@@ -1929,8 +1929,21 @@ export const api = {
   getLeadJourney: (params: { from?: string; to?: string; ownerId?: string } = {}) =>
     request<LeadJourney>(`/api/dashboard/lead-journey${qs({ ...params })}`),
 
-  getWorkQueue: (params: { ownerId?: string; bucket?: WorkQueueBucket; limit?: number } = {}) =>
-    request<WorkQueue>(`/api/leads/work-queue${qs({ ...params })}`),
+  /**
+   * Call queue lives under `/api/work/call-queue` (not `/api/leads/...`) so a
+   * missing/old backend can never bind the path as `GET /api/leads/{id}` and
+   * return `Parameter 'id' is not a valid UUID`. Legacy alias kept as fallback.
+   */
+  getWorkQueue: async (params: { ownerId?: string; bucket?: WorkQueueBucket; limit?: number } = {}) => {
+    try {
+      return await request<WorkQueue>(`/api/work/call-queue${qs({ ...params })}`);
+    } catch (err) {
+      if (err instanceof ApiClientError && (err.status === 404 || err.status === 405)) {
+        return request<WorkQueue>(`/api/leads/work-queue${qs({ ...params })}`);
+      }
+      throw err;
+    }
+  },
 
   getTargets: (month?: string) => request<TargetsList>(`/api/targets${qs({ month })}`),
 
