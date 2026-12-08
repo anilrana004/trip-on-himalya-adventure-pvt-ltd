@@ -270,7 +270,7 @@ export type WorkQueueItem = {
   bucket: WorkQueueBucket;
 };
 export type WorkQueue = {
-  scope: "SELF" | "TEAM" | "OWNER";
+  scope: "SELF" | "TEAM" | "OWNER" | "UNASSIGNED";
   asOf: string;
   counts: {
     firstCallLate: number;
@@ -1115,9 +1115,11 @@ export type ApiErrorBody = {
 /** Prefer field-level Bean Validation messages over the generic "Check your input". */
 export function formatApiError(err: unknown, fallback = "Request failed"): string {
   if (err instanceof ApiClientError) {
+    // Prefer the human message (e.g. "Parameter 'ownerId' is not a valid UUID")
+    // over raw fieldErrors like "expected a value of type UUID".
+    if (err.body.message) return err.body.message;
     const fields = err.body.fieldErrors?.filter((f) => f.message).map((f) => f.message);
     if (fields && fields.length) return fields.join(" · ");
-    if (err.body.message) return err.body.message;
     return err.message || fallback;
   }
   if (err instanceof Error) return err.message;

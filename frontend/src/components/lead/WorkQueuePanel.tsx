@@ -1,9 +1,17 @@
 "use client";
 
 import { useEffect, useState } from "react";
-import { api, formatApiError, type WorkQueue, type WorkQueueBucket, type WorkQueueItem } from "@/lib/api";
+import {
+  api,
+  formatApiError,
+  type SalesUser,
+  type WorkQueue,
+  type WorkQueueBucket,
+  type WorkQueueItem,
+} from "@/lib/api";
 import { STAGE_LABEL, SOURCE_LABEL } from "@/lib/leadUi";
 import { decodeEntities, humanDuration } from "@/lib/leadWorkflow";
+import { normalizeOwnerFilter } from "@/lib/ids";
 
 export const BUCKET_META: Record<
   WorkQueueBucket,
@@ -63,24 +71,43 @@ export function dueLabel(item: WorkQueueItem, now = Date.now()): string {
 }
 
 type Props = {
+  /** Initial owner scope from URL / parent filters. "" = whole team. */
   ownerId?: string;
   isTeam: boolean;
+  salesUsers?: SalesUser[];
   refreshKey: number;
   running: boolean;
   onStart: (items: WorkQueueItem[]) => void;
   onOpen: (leadId: string) => void;
+  /** When the manager changes assignee scope (HubSpot-style). */
+  onOwnerChange?: (ownerId: string) => void;
 };
 
 /** Prioritised call list above the lead table; starts a one-lead-at-a-time run in the drawer. */
-export function WorkQueuePanel({ ownerId, isTeam, refreshKey, running, onStart, onOpen }: Props) {
+export function WorkQueuePanel({
+  ownerId,
+  isTeam,
+  salesUsers = [],
+  refreshKey,
+  running,
+  onStart,
+  onOpen,
+  onOwnerChange,
+}: Props) {
+  const [scope, setScope] = useState(() => normalizeOwnerFilter(ownerId));
   const [queue, setQueue] = useState<WorkQueue | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [starting, setStarting] = useState<WorkQueueBucket | "ALL" | null>(null);
 
   useEffect(() => {
+    setScope(normalizeOwnerFilter(ownerId));
+  }, [ownerId]);
+
+  useEffect(() => {
     let alive = true;
+    const filter = normalizeOwnerFilter(scope);
     api
-      .getWorkQueue({ ownerId: ownerId || undefined, limit: 6 })
+      .getWorkQueue({ ownerId: filter || undefined, limit: 6 })
       .then((q) => {
         if (!alive) return;
         setQueue(q);
@@ -90,14 +117,22 @@ export function WorkQueuePanel({ ownerId, isTeam, refreshKey, running, onStart, 
     return () => {
       alive = false;
     };
-  }, [ownerId, refreshKey]);
+  }, [scope, refreshKey]);
+
+  function changeScope(next: string) {
+    const normalized = normalizeOwnerFilter(next);
+    setScope(normalized);
+    onOwnerChange?.(normalized);
+  }
 
   async function start(bucket?: WorkQueueBucket) {
     setStarting(bucket ?? "ALL");
     try {
-      const q = await api.getWorkQueue({ ownerId: ownerId || undefined, bucket, limit: 200 });
+      const filter = normalizeOwnerFilter(scope);
+      const q = await api.getWorkQueue({ ownerId: filter || undefined, bucket, limit: 200 });
       if (q.items.length) onStart(q.items);
       setQueue((prev) => (prev ? { ...prev, counts: q.counts } : prev));
+      setError(null);
     } catch (e) {
       setError(formatApiError(e, "Could not start the queue"));
     } finally {
@@ -106,7 +141,13 @@ export function WorkQueuePanel({ ownerId, isTeam, refreshKey, running, onStart, 
   }
 
   const total = queue?.counts.total ?? 0;
-  const title = isTeam ? (ownerId ? "Rep call queue" : "Team call queue") : "My call queue";
+  const title = !isTeam
+    ? "My call queue"
+    : scope === "unassigned"
+      ? "Unassigned call queue"
+      : scope
+        ? "Rep call queue"
+        : "Team call queue";
 
   return (
     <section className="rounded-2xl border border-slate-200 bg-white p-4 shadow-sm">
@@ -121,14 +162,32 @@ export function WorkQueuePanel({ ownerId, isTeam, refreshKey, running, onStart, 
             the outcome and the next lead opens.
           </p>
         </div>
-        <button
-          type="button"
-          disabled={!total || starting !== null || running}
-          onClick={() => void start()}
-          className="rounded-xl bg-sky-600 px-4 py-2 text-sm font-semibold text-white hover:bg-sky-700 disabled:opacity-40"
-        >
-          {running ? "Queue running…" : starting === "ALL" ? "Loading…" : total ? `Start queue (${total})` : "Queue clear"}
-        </button>
+        <div className="flex flex-wrap items-center gap-2">
+          {isTeam && (
+            <select
+              value={scope}
+              onChange={(e) => changeScope(e.target.value)}
+              className="rounded-xl border border-slate-200 bg-white px-3 py-2 text-xs font-medium text-slate-700"
+              title="Assignee scope"
+            >
+              <option value="">Whole team</option>
+              <option value="unassigned">Unassigned</option>
+              {salesUsers.map((u) => (
+                <option key={u.id} value={u.id}>
+                  {u.fullName}
+                </option>
+              ))}
+            </select>
+          )}
+          <button
+            type="button"
+            disabled={!total || starting !== null || running}
+            onClick={() => void start()}
+            className="rounded-xl bg-sky-600 px-4 py-2 text-sm font-semibold text-white hover:bg-sky-700 disabled:opacity-40"
+          >
+            {running ? "Queue running…" : starting === "ALL" ? "Loading…" : total ? `Start queue (${total})` : "Queue clear"}
+          </button>
+        </div>
       </div>
 
       {error && <p className="mt-3 rounded-lg bg-rose-50 px-3 py-2 text-xs text-rose-700">{error}</p>}

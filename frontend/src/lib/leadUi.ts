@@ -42,6 +42,7 @@ export const SOURCE_TABS: { key: string; label: string; source?: string }[] = [
   { key: "WEBSITE", label: "Website", source: "WEBSITE" },
   { key: "WHATSAPP", label: "WhatsApp", source: "WHATSAPP" },
   { key: "REFERRAL", label: "Referral", source: "REFERRAL" },
+  { key: "JUSTDIAL", label: "JustDial", source: "JUSTDIAL" },
   { key: "OTHER", label: "More Sources", source: "OTHER" },
 ];
 

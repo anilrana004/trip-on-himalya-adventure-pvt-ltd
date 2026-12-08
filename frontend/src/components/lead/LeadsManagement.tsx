@@ -5,6 +5,7 @@ import Link from "next/link";
 import { useSearchParams } from "next/navigation";
 import {
   api,
+  type CampaignAttributionRow,
   type DashboardSummary,
   type EmailCampaignSummary,
   type Lead,
@@ -15,6 +16,15 @@ import {
   type WhatsAppCampaignSummary,
   type WorkQueueItem,
 } from "@/lib/api";
+
+type LeadSourceBookRow = {
+  source: string;
+  total: number;
+  open: number;
+  quoted: number;
+  booked: number;
+  lost: number;
+};
 import { useAuth } from "@/lib/auth";
 import { canDeleteLeads, canManageTeam, canWriteLeads } from "@/lib/rbac";
 import { followUpState, formatWhen } from "@/lib/leadWorkflow";
@@ -39,6 +49,7 @@ import {
   leadScore,
   scoreStyle,
 } from "@/lib/leadUi";
+import { isUuid, normalizeOwnerFilter } from "@/lib/ids";
 
 const AUTOMATIONS = [
   {
@@ -229,6 +240,9 @@ export function LeadsManagement() {
   const [salesUsers, setSalesUsers] = useState<SalesUser[]>([]);
   const [summary, setSummary] = useState<DashboardSummary | null>(null);
   const [journey, setJourney] = useState<LeadJourney | null>(null);
+  const [journeyStatus, setJourneyStatus] = useState<"loading" | "ready" | "error">("loading");
+  const [sourceBook, setSourceBook] = useState<LeadSourceBookRow[]>([]);
+  const [campaignRows, setCampaignRows] = useState<CampaignAttributionRow[]>([]);
   const [queueRun, setQueueRun] = useState<{ items: WorkQueueItem[]; index: number; worked: string[] } | null>(null);
   const [queueRefresh, setQueueRefresh] = useState(0);
   const [queueNotice, setQueueNotice] = useState<string | null>(null);
@@ -293,9 +307,9 @@ export function LeadsManagement() {
         setPage(0);
       }
     }
-    const ownerId = searchParams.get("ownerId");
+    const ownerId = normalizeOwnerFilter(searchParams.get("ownerId"));
     if (canReassign) {
-      setOwnerFilter(ownerId || "");
+      setOwnerFilter(ownerId);
       if (ownerId) setPage(0);
     }
   }, [searchParams, canReassign]);
@@ -306,13 +320,32 @@ export function LeadsManagement() {
     api.getDashboardSummary("month").then(setSummary).catch(() => setSummary(null));
   }, []);
 
-  const journeyOwner = canReassign && ownerFilter ? ownerFilter : undefined;
+  useEffect(() => {
+    api
+      .getLeadSources()
+      .then((rows) => setSourceBook(Array.isArray(rows) ? rows : []))
+      .catch(() => setSourceBook([]));
+    api
+      .getMarketingOverview({ range: "30d" })
+      .then((o) => setCampaignRows(Array.isArray(o.campaigns) ? o.campaigns : []))
+      .catch(() => setCampaignRows([]));
+  }, [queueRefresh]);
+
+  const journeyOwner =
+    canReassign && isUuid(ownerFilter) ? ownerFilter : undefined;
   useEffect(() => {
     const today = todayIso();
+    setJourneyStatus("loading");
     api
       .getLeadJourney({ from: range.from, to: range.to < today ? range.to : today, ownerId: journeyOwner })
-      .then(setJourney)
-      .catch(() => setJourney(null));
+      .then((j) => {
+        setJourney(j);
+        setJourneyStatus("ready");
+      })
+      .catch(() => {
+        setJourney(null);
+        setJourneyStatus("error");
+      });
   }, [range.from, range.to, journeyOwner, queueRefresh]);
 
   useEffect(() => {
@@ -361,7 +394,7 @@ export function LeadsManagement() {
         source: tab?.source,
         heat: heatFilter || undefined,
         status: statusFilter || undefined,
-        ownerId: canReassign && ownerFilter ? ownerFilter : undefined,
+        ownerId: canReassign && isUuid(ownerFilter) ? ownerFilter : undefined,
         ...dateBounds,
       };
       const res = await api.getLeads(params);
@@ -407,30 +440,46 @@ export function LeadsManagement() {
     });
   }, [leads, batchFilter]);
 
+  /** Full-book source mix so Meta / Google / WhatsApp stretch across the donut (not just the current page). */
   const bySource = useMemo(() => {
-    const rows = journey?.sources ?? [];
-    if (rows.length === 0) {
-      const counts = new Map<string, number>();
-      for (const l of leads) counts.set(l.source ?? "OTHER", (counts.get(l.source ?? "OTHER") ?? 0) + 1);
-      return [...counts.entries()].map(([key, value]) => ({
-        key,
-        label: SOURCE_LABEL[key] ?? key,
-        value,
-        booked: 0,
-        color: SOURCE_COLORS[key] ?? "#94a3b8",
-      }));
+    if (sourceBook.length > 0) {
+      return sourceBook
+        .filter((r) => Number(r.total) > 0)
+        .map((r) => {
+          const key = String(r.source ?? "OTHER");
+          return {
+            key,
+            label: SOURCE_LABEL[key] ?? key,
+            value: Number(r.total ?? 0),
+            booked: Number(r.booked ?? 0),
+            color: SOURCE_COLORS[key] ?? "#94a3b8",
+          };
+        })
+        .sort((a, b) => b.value - a.value);
     }
-    return rows.map((r) => {
-      const key = String(r.source ?? "OTHER");
-      return {
-        key,
-        label: SOURCE_LABEL[key] ?? key,
-        value: Number(r.created ?? 0),
-        booked: Number(r.booked ?? 0),
-        color: SOURCE_COLORS[key] ?? "#94a3b8",
-      };
-    });
-  }, [journey, leads]);
+    const rows = journey?.sources ?? [];
+    if (rows.length > 0) {
+      return rows.map((r) => {
+        const key = String(r.source ?? "OTHER");
+        return {
+          key,
+          label: SOURCE_LABEL[key] ?? key,
+          value: Number(r.created ?? 0),
+          booked: Number(r.booked ?? 0),
+          color: SOURCE_COLORS[key] ?? "#94a3b8",
+        };
+      });
+    }
+    const counts = new Map<string, number>();
+    for (const l of leads) counts.set(l.source ?? "OTHER", (counts.get(l.source ?? "OTHER") ?? 0) + 1);
+    return [...counts.entries()].map(([key, value]) => ({
+      key,
+      label: SOURCE_LABEL[key] ?? key,
+      value,
+      booked: 0,
+      color: SOURCE_COLORS[key] ?? "#94a3b8",
+    }));
+  }, [sourceBook, journey, leads]);
 
   /** Reached-stage funnel for leads created this month (a lead quoted then lost still counts as quoted). */
   const funnelStages = useMemo(() => {
@@ -454,6 +503,24 @@ export function LeadsManagement() {
   }, [journey, leads]);
 
   const campaigns = useMemo(() => {
+    if (campaignRows.length > 0) {
+      const ranked = [...campaignRows].sort((a, b) => b.leads - a.leads).slice(0, 5);
+      const max = Math.max(...ranked.map((r) => r.leads), 1);
+      return ranked.map((r) => {
+        const src = String(r.source ?? "OTHER");
+        const label =
+          r.campaignKey && r.campaignKey !== "untagged"
+            ? r.campaignKey
+            : SOURCE_LABEL[src] ?? src;
+        return {
+          name: label,
+          leads: r.leads,
+          booked: r.booked,
+          color: SOURCE_COLORS[src] ?? "#94a3b8",
+          width: (r.leads / max) * 100,
+        };
+      });
+    }
     const ranked = [...bySource].sort((a, b) => b.value - a.value).slice(0, 5);
     const max = Math.max(...ranked.map((r) => r.value), 1);
     return ranked.map((r) => ({
@@ -463,7 +530,7 @@ export function LeadsManagement() {
       color: r.color,
       width: (r.value / max) * 100,
     }));
-  }, [bySource]);
+  }, [campaignRows, bySource]);
 
   const totalLeads = Number(summary?.totalLeads ?? total);
   const newLeads = Number(summary?.newLeads ?? 0);
@@ -730,10 +797,15 @@ export function LeadsManagement() {
             <WorkQueuePanel
               ownerId={canReassign ? ownerFilter || undefined : undefined}
               isTeam={canReassign}
+              salesUsers={salesUsers}
               refreshKey={queueRefresh}
               running={queueRun !== null}
               onStart={startQueue}
               onOpen={openLead}
+              onOwnerChange={(id) => {
+                setOwnerFilter(normalizeOwnerFilter(id));
+                setPage(0);
+              }}
             />
           )}
 
@@ -757,7 +829,10 @@ export function LeadsManagement() {
 
           <div className="grid gap-4 lg:grid-cols-2 2xl:grid-cols-4">
             <div className="rounded-2xl border border-slate-200 bg-white p-4 shadow-sm">
-              <h3 className="mb-3 text-sm font-semibold text-slate-800">Leads by Source</h3>
+              <h3 className="text-sm font-semibold text-slate-800">Leads by Source</h3>
+              <p className="mb-3 text-[11px] text-slate-400">
+                Full book by channel (Meta, Google, Instagram, Website, and more)
+              </p>
               {bySource.length ? <Donut slices={bySource} /> : <p className="text-xs text-slate-400">No leads in this view.</p>}
             </div>
             <div className="rounded-2xl border border-slate-200 bg-white p-4 shadow-sm">
@@ -770,7 +845,7 @@ export function LeadsManagement() {
               <p className="mb-3 text-[11px] text-slate-400">
                 New leads per day; green dot = booking. Click a day to list its leads.
               </p>
-              {journey ? (
+              {journeyStatus === "ready" && journey ? (
                 <LeadTrendChart
                   trend={journey.trend}
                   granularity={journey.granularity}
@@ -782,6 +857,8 @@ export function LeadsManagement() {
                     setPage(0);
                   }}
                 />
+              ) : journeyStatus === "error" ? (
+                <p className="text-xs text-slate-400">Could not load trend. Refresh or try again.</p>
               ) : (
                 <p className="text-xs text-slate-400">Loading trend…</p>
               )}

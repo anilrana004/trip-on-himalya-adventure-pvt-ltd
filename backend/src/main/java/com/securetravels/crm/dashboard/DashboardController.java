@@ -1,6 +1,7 @@
 package com.securetravels.crm.dashboard;
 
 import com.securetravels.crm.common.security.CurrentUser;
+import com.securetravels.crm.common.util.OwnerScope;
 import com.securetravels.crm.dashboard.dto.DashboardSummaryResponse;
 import com.securetravels.crm.dashboard.dto.LeadHygieneResponse;
 import com.securetravels.crm.dashboard.dto.LeadJourneyResponse;
@@ -14,7 +15,6 @@ import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
 
 import java.time.LocalDate;
-import java.util.UUID;
 
 /**
  * Module 4/5 dashboard: aggregate summary cards + per-employee performance
@@ -57,9 +57,9 @@ public class DashboardController {
     @GetMapping("/lead-hygiene")
     @PreAuthorize("isAuthenticated()")
     public LeadHygieneResponse leadHygiene(
-            @RequestParam(required = false) UUID ownerId,
+            @RequestParam(required = false) String ownerId,
             @CurrentUser UserPrincipal caller) {
-        return service.leadHygiene(ownerId, caller);
+        return service.leadHygiene(OwnerScope.parseOwnerIdOrNull(ownerId), caller);
     }
 
     /**
@@ -73,8 +73,8 @@ public class DashboardController {
     public LeadJourneyResponse leadJourney(
             @RequestParam(required = false) @DateTimeFormat(iso = DateTimeFormat.ISO.DATE) LocalDate from,
             @RequestParam(required = false) @DateTimeFormat(iso = DateTimeFormat.ISO.DATE) LocalDate to,
-            @RequestParam(required = false) UUID ownerId,
+            @RequestParam(required = false) String ownerId,
             @CurrentUser UserPrincipal caller) {
-        return journey.journey(from, to, ownerId, caller);
+        return journey.journey(from, to, OwnerScope.parseOwnerIdOrNull(ownerId), caller);
     }
 }

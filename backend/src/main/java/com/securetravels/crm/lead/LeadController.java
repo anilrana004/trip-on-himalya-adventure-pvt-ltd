@@ -1,6 +1,7 @@
 package com.securetravels.crm.lead;
 
 import com.securetravels.crm.common.security.CurrentUser;
+import com.securetravels.crm.common.util.OwnerScope;
 import com.securetravels.crm.lead.dto.LeadActivityResponse;
 import com.securetravels.crm.lead.dto.LeadCallAttemptRequest;
 import com.securetravels.crm.lead.dto.LeadCallAttemptResponse;
@@ -67,7 +68,7 @@ public class LeadController {
     @GetMapping(produces = MediaType.APPLICATION_JSON_VALUE)
     @PreAuthorize("isAuthenticated()")
     public Page<LeadResponse> list(
-            @RequestParam(required = false) UUID ownerId,
+            @RequestParam(required = false) String ownerId,
             @RequestParam(required = false) Lead.Status status,
             @RequestParam(required = false) Lead.Source source,
             @RequestParam(required = false) Lead.Heat heat,
@@ -80,8 +81,8 @@ public class LeadController {
             @RequestParam(defaultValue = "0") int page,
             @RequestParam(defaultValue = "20") int size,
             @CurrentUser UserPrincipal caller) {
-        return leadService.list(ownerId, status, source, heat, tripId, from, to, travelFrom, travelTo,
-                search, page, size, caller);
+        return leadService.list(OwnerScope.parseOwnerIdOrNull(ownerId), status, source, heat, tripId, from, to,
+                travelFrom, travelTo, search, page, size, caller);
     }
 
     @Operation(summary = "Enquiry counts by source. Sales see their own book; managers see the team.",
@@ -97,22 +98,22 @@ public class LeadController {
     @GetMapping(path = "/follow-ups/today", produces = MediaType.APPLICATION_JSON_VALUE)
     @PreAuthorize("hasAnyRole('SALES', 'MANAGER', 'ADMIN', 'CEO', 'OPS')")
     public TodayFollowUpsResponse todayFollowUps(
-            @RequestParam(required = false) UUID ownerId,
+            @RequestParam(required = false) String ownerId,
             @CurrentUser UserPrincipal caller) {
-        return leadService.todayFollowUps(ownerId, caller);
+        return leadService.todayFollowUps(OwnerScope.parseOwnerIdOrNull(ownerId), caller);
     }
 
     @Operation(summary = "Prioritised work queue: late first calls, first calls, overdue, due today, no next step. "
-            + "Sales see their own book; managers see the team or one owner.",
+            + "Sales see their own book; managers see the team, one owner, or unassigned.",
             security = @SecurityRequirement(name = "bearerAuth"))
     @GetMapping(path = "/work-queue", produces = MediaType.APPLICATION_JSON_VALUE)
     @PreAuthorize("hasAnyRole('SALES', 'MANAGER', 'ADMIN', 'CEO')")
     public LeadWorkQueueResponse workQueue(
-            @RequestParam(required = false) UUID ownerId,
+            @RequestParam(required = false) String ownerId,
             @RequestParam(required = false) String bucket,
             @RequestParam(defaultValue = "100") int limit,
             @CurrentUser UserPrincipal caller) {
-        return leadService.workQueue(ownerId, bucket, limit, caller);
+        return leadService.workQueue(OwnerScope.parse(ownerId), bucket, limit, caller);
     }
 
     @Operation(summary = "Mark the lead's scheduled follow-up completed (does not change lead stage)",

@@ -291,13 +291,17 @@ public class MetaLeadgenService {
 
     private static Lead.Source resolveSource(String platform, Map<String, String> fields) {
         String p = platform == null ? "" : platform.toLowerCase(Locale.ROOT);
-        if (p.contains("ig") || p.contains("instagram")) {
+        if (p.contains("instagram") || p.equals("ig") || p.contains("ig_")) {
             return Lead.Source.INSTAGRAM;
         }
-        String channel = firstPresent(fields, "platform", "channel");
-        if (channel != null && channel.toLowerCase(Locale.ROOT).contains("instagram")) {
-            return Lead.Source.INSTAGRAM;
+        String channel = firstPresent(fields, "platform", "channel", "source");
+        if (channel != null) {
+            String c = channel.toLowerCase(Locale.ROOT);
+            if (c.contains("instagram") || c.equals("ig")) {
+                return Lead.Source.INSTAGRAM;
+            }
         }
+        // Meta Lead Ads default to Facebook/Meta Ads (FACEBOOK_ADS) unless IG is explicit.
         return Lead.Source.FACEBOOK_ADS;
     }
 

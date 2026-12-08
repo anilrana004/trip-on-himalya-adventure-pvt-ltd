@@ -11,6 +11,7 @@ import com.securetravels.crm.common.exception.BadRequestException;
 import com.securetravels.crm.common.exception.ConflictException;
 import com.securetravels.crm.common.exception.ForbiddenException;
 import com.securetravels.crm.common.exception.NotFoundException;
+import com.securetravels.crm.common.util.OwnerScope;
 import com.securetravels.crm.common.util.PhoneUtils;
 import com.securetravels.crm.common.util.XssSanitizer;
 import com.securetravels.crm.customer.Customer360;
@@ -409,10 +410,12 @@ public class LeadService {
      * follow-up desk so the queue and the dashboard agree on what is late.
      */
     @Transactional(readOnly = true)
-    public LeadWorkQueueResponse workQueue(UUID ownerId, String bucket, int limit, UserPrincipal caller) {
+    public LeadWorkQueueResponse workQueue(OwnerScope requested, String bucket, int limit, UserPrincipal caller) {
         boolean seesAll = SEES_ALL.contains(caller.role());
-        UUID scope = seesAll ? ownerId : caller.id();
-        String scopeLabel = seesAll ? (scope == null ? "TEAM" : "OWNER") : "SELF";
+        OwnerScope filter = seesAll ? (requested == null ? OwnerScope.all() : requested) : OwnerScope.owner(caller.id());
+        String scopeLabel = seesAll
+                ? (filter.isAll() ? "TEAM" : filter.isUnassigned() ? "UNASSIGNED" : "OWNER")
+                : "SELF";
         String onlyBucket = bucket == null || bucket.isBlank() ? null : bucket.trim().toUpperCase();
         if (onlyBucket != null && !QUEUE_BUCKETS.contains(onlyBucket)) {
             throw new BadRequestException("bucket must be one of " + QUEUE_BUCKETS);
@@ -420,6 +423,13 @@ public class LeadService {
         int cap = Math.min(300, Math.max(1, limit));
         java.sql.Timestamp endOfDay = java.sql.Timestamp.from(
                 LocalDate.now(IST).plusDays(1).atStartOfDay(IST).toInstant());
+
+        // HubSpot-style assignee scope: whole team, one rep, or unassigned pool.
+        String ownerPred = switch (filter.mode()) {
+            case ALL -> "TRUE";
+            case UNASSIGNED -> "l.owner_id IS NULL";
+            case OWNER -> "l.owner_id = CAST(? AS uuid)";
+        };
 
         String base = """
                 WITH q AS (
@@ -435,7 +445,7 @@ public class LeadService {
                     LEFT JOIN users u ON u.id = l.owner_id
                    WHERE l.deleted_at IS NULL
                      AND l.status IN ('NEW','INTERESTED','QUOTATION_SENT')
-                     AND (CAST(? AS uuid) IS NULL OR l.owner_id = CAST(? AS uuid))
+                     AND (%s)
                 ), b AS (
                   SELECT q.*,
                          CASE
@@ -448,12 +458,18 @@ public class LeadService {
                          END AS bucket
                     FROM q
                 )
-                """.formatted(HOT_SOURCES_SQL);
+                """.formatted(HOT_SOURCES_SQL, ownerPred);
+
+        java.util.ArrayList<Object> countArgs = new java.util.ArrayList<>();
+        if (filter.mode() == OwnerScope.Mode.OWNER) {
+            countArgs.add(filter.ownerId());
+        }
+        countArgs.add(endOfDay);
 
         Map<String, Long> counts = new java.util.HashMap<>();
         jdbc.query(base + " SELECT bucket, count(*) AS n FROM b WHERE bucket IS NOT NULL GROUP BY bucket",
                 rs -> { counts.put(rs.getString("bucket"), rs.getLong("n")); },
-                scope, scope, endOfDay);
+                countArgs.toArray());
 
         String itemsSql = base + """
                 SELECT b.*,
@@ -472,6 +488,15 @@ public class LeadService {
                           b.created_at DESC
                  LIMIT ?
                 """;
+        java.util.ArrayList<Object> itemArgs = new java.util.ArrayList<>();
+        if (filter.mode() == OwnerScope.Mode.OWNER) {
+            itemArgs.add(filter.ownerId());
+        }
+        itemArgs.add(endOfDay);
+        itemArgs.add(onlyBucket);
+        itemArgs.add(onlyBucket);
+        itemArgs.add(cap);
+
         List<LeadWorkQueueResponse.Item> items = jdbc.query(itemsSql,
                 (rs, i) -> {
                     String bkt = rs.getString("bucket");
@@ -500,7 +525,7 @@ public class LeadService {
                             persons == null ? null : ((Number) persons).intValue(),
                             bkt);
                 },
-                scope, scope, endOfDay, onlyBucket, onlyBucket, cap);
+                itemArgs.toArray());
 
         long late = counts.getOrDefault("FIRST_CALL_LATE", 0L);
         long first = counts.getOrDefault("FIRST_CALL", 0L);
@@ -519,13 +544,21 @@ public class LeadService {
     public List<LeadSourceSummary> sources(UserPrincipal caller) {
         UUID owner = SEES_ALL.contains(caller.role()) ? null : caller.id();
         return leads.countBySource(owner).stream()
-                .map(row -> new LeadSourceSummary(
-                        Lead.Source.valueOf(row.getSource()),
-                        row.getTotal(),
-                        row.getOpen(),
-                        row.getQuoted(),
-                        row.getBooked(),
-                        row.getLost()))
+                .map(row -> {
+                    Lead.Source source;
+                    try {
+                        source = Lead.Source.valueOf(row.getSource());
+                    } catch (IllegalArgumentException | NullPointerException ex) {
+                        source = Lead.Source.OTHER;
+                    }
+                    return new LeadSourceSummary(
+                            source,
+                            row.getTotal(),
+                            row.getOpen(),
+                            row.getQuoted(),
+                            row.getBooked(),
+                            row.getLost());
+                })
                 .toList();
     }
 

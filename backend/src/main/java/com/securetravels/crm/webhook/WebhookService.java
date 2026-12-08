@@ -84,7 +84,7 @@ public class WebhookService {
         }
         validate(req);
 
-        Lead.Source channel = parseSource(req.source());
+        Lead.Source channel = resolveChannel(req);
         String logSource = channel == Lead.Source.STOREFRONT ? LOG_STOREFRONT : LOG_WEBSITE;
 
         String metaLeadId = blankToNull(req.metaLeadId());
@@ -200,7 +200,7 @@ public class WebhookService {
             errors.add("consentGiven=true is required under DPDPA");
         }
 
-        Lead.Source channel = parseSource(req.source());
+        Lead.Source channel = resolveChannel(req);
         UUID tripId = resolveTripId(req.tripSlug());
         if (!isBlank(req.tripSlug()) && tripId == null) {
             warnings.add("No active trip found for tripSlug='" + req.tripSlug().trim() + "'; lead will route by destination/default");
@@ -384,15 +384,94 @@ public class WebhookService {
                         : req.consentScope().trim());
     }
 
+    /**
+     * Map free-form intake labels (Zapier, Meta, Google, storefront) onto {@link Lead.Source}.
+     * Falls back to UTM / Meta lead id when the explicit source is blank, WEBSITE, or OTHER.
+     */
+    private Lead.Source resolveChannel(WebhookLeadRequest req) {
+        Lead.Source parsed = parseSource(req.source());
+        if (parsed != Lead.Source.WEBSITE && parsed != Lead.Source.OTHER) {
+            return parsed;
+        }
+        Lead.Source fromUtm = inferFromUtm(req.utmSource(), req.utmMedium());
+        if (fromUtm != null) {
+            return fromUtm;
+        }
+        if (!isBlank(req.metaLeadId())) {
+            return Lead.Source.FACEBOOK_ADS;
+        }
+        return parsed;
+    }
+
     private Lead.Source parseSource(String raw) {
         if (isBlank(raw)) {
             return Lead.Source.WEBSITE;
         }
+        String n = raw.trim().toUpperCase(Locale.ROOT)
+                .replace(' ', '_')
+                .replace('-', '_')
+                .replace('/', '_');
         try {
-            return Lead.Source.valueOf(raw.trim().toUpperCase(Locale.ROOT));
-        } catch (IllegalArgumentException ex) {
-            return Lead.Source.WEBSITE;
+            return Lead.Source.valueOf(n);
+        } catch (IllegalArgumentException ignored) {
+            // fall through to aliases
         }
+        return switch (n) {
+            case "META", "META_ADS", "META_LEAD_ADS", "META_LEADAD", "LEAD_ADS", "LEADADS",
+                 "FACEBOOK", "FACEBOOK_AD", "FACEBOOK_LEAD_ADS", "FB", "FB_ADS", "FB_LEAD_ADS" ->
+                    Lead.Source.FACEBOOK_ADS;
+            case "IG", "INSTA", "INSTAGRAM_ADS", "IG_ADS", "INSTAGRAM_AD" ->
+                    Lead.Source.INSTAGRAM;
+            case "GOOGLE", "GOOGLE_AD", "GOOGLEADS", "GADS", "ADWORDS", "PPC", "GOOGLE_PPC" ->
+                    Lead.Source.GOOGLE_ADS;
+            case "STORE", "TOH_STOREFRONT", "PUBLIC_SITE", "PUBLIC_STOREFRONT" ->
+                    Lead.Source.STOREFRONT;
+            case "WA", "WHATS_APP", "WHATSAPP_BUSINESS" ->
+                    Lead.Source.WHATSAPP;
+            case "JD", "JUST_DIAL", "JUSTDIAL_COM" ->
+                    Lead.Source.JUSTDIAL;
+            case "WALKIN", "WALK__IN", "OFFICE", "WALK_IN_OFFICE" ->
+                    Lead.Source.WALK_IN;
+            case "B2B_PARTNER", "PARTNER", "AGENT", "TRADE" ->
+                    Lead.Source.B2B;
+            case "EXISTING", "REPEAT", "CUSTOMER", "REPEAT_CUSTOMER" ->
+                    Lead.Source.EXISTING_CUSTOMER;
+            case "ORGANIC", "SEO", "DIRECT", "WEB", "WEBSITE_ORGANIC" ->
+                    Lead.Source.WEBSITE;
+            default -> Lead.Source.WEBSITE;
+        };
+    }
+
+    private Lead.Source inferFromUtm(String utmSource, String utmMedium) {
+        String u = utmSource == null ? "" : utmSource.trim().toLowerCase(Locale.ROOT);
+        String m = utmMedium == null ? "" : utmMedium.trim().toLowerCase(Locale.ROOT);
+        if (u.isEmpty() && m.isEmpty()) {
+            return null;
+        }
+        if (u.contains("instagram") || u.equals("ig") || u.equals("ig_ads")) {
+            return Lead.Source.INSTAGRAM;
+        }
+        if (u.contains("facebook") || u.contains("meta") || u.equals("fb") || u.equals("fb_ads")
+                || m.contains("paid_social") || m.equals("social_paid")) {
+            return Lead.Source.FACEBOOK_ADS;
+        }
+        if (u.contains("google") || u.equals("adwords")
+                || ((m.equals("cpc") || m.equals("ppc")) && u.contains("google"))) {
+            return Lead.Source.GOOGLE_ADS;
+        }
+        if (u.contains("whatsapp") || u.equals("wa")) {
+            return Lead.Source.WHATSAPP;
+        }
+        if (u.contains("justdial") || u.equals("jd")) {
+            return Lead.Source.JUSTDIAL;
+        }
+        if (u.contains("referral") || m.equals("referral")) {
+            return Lead.Source.REFERRAL;
+        }
+        if (u.contains("storefront") || u.equals("toh")) {
+            return Lead.Source.STOREFRONT;
+        }
+        return null;
     }
 
     private boolean isBlank(String value) {

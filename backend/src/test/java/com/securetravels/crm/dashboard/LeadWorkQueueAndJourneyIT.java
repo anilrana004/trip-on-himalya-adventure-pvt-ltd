@@ -126,6 +126,15 @@ class LeadWorkQueueAndJourneyIT extends BaseIT {
         JsonNode meeraOnly = getJson("/api/leads/work-queue", manager, "ownerId", meeraId.toString());
         assertThat(meeraOnly.get("counts").get("total").asInt()).isEqualTo(1);
 
+        // HubSpot-style: garbage / "all" owner tokens never 400 the desk — they mean whole team.
+        JsonNode garbage = getJson("/api/leads/work-queue", manager, "ownerId", "not-a-uuid");
+        assertThat(garbage.get("scope").asText()).isEqualTo("TEAM");
+        assertThat(garbage.get("counts").get("total").asInt()).isEqualTo(6);
+        JsonNode allToken = getJson("/api/leads/work-queue", manager, "ownerId", "all");
+        assertThat(allToken.get("scope").asText()).isEqualTo("TEAM");
+        JsonNode unassigned = getJson("/api/leads/work-queue", manager, "ownerId", "unassigned");
+        assertThat(unassigned.get("scope").asText()).isEqualTo("UNASSIGNED");
+
         mockMvc.perform(get("/api/leads/work-queue").param("bucket", "nope")
                         .header("Authorization", authHeader(ravi)))
                 .andExpect(status().isBadRequest());

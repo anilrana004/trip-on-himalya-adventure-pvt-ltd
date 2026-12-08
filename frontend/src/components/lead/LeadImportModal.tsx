@@ -18,6 +18,21 @@ const SOURCES = new Set([
   "OTHER",
 ]);
 
+/** Map common CSV / Zapier labels onto CRM Lead.Source enums. */
+function normalizeImportSource(raw: string): LeadCreatePayload["source"] {
+  const n = raw.trim().toUpperCase().replace(/[\s\-/]+/g, "_");
+  if (SOURCES.has(n)) return n as LeadCreatePayload["source"];
+  if (/^(META|META_ADS|FACEBOOK|FB|FB_ADS|LEAD_ADS)$/.test(n)) return "FACEBOOK_ADS";
+  if (/^(IG|INSTA|INSTAGRAM_ADS|IG_ADS)$/.test(n)) return "INSTAGRAM";
+  if (/^(GOOGLE|GOOGLE_AD|GOOGLEADS|GADS|ADWORDS|PPC)$/.test(n)) return "GOOGLE_ADS";
+  if (/^(WA|WHATS_APP)$/.test(n)) return "WHATSAPP";
+  if (/^(JD|JUST_DIAL)$/.test(n)) return "JUSTDIAL";
+  if (/^(WALKIN|OFFICE)$/.test(n)) return "WALK_IN";
+  if (/^(STORE|TOH_STOREFRONT)$/.test(n)) return "STOREFRONT";
+  if (/^(ORGANIC|SEO|DIRECT|WEB)$/.test(n)) return "WEBSITE";
+  return "OTHER";
+}
+
 type Props = { onClose: () => void; onDone: () => void };
 
 function parseCsv(text: string): LeadCreatePayload[] {
@@ -42,8 +57,8 @@ function parseCsv(text: string): LeadCreatePayload[] {
     const name = cols[iName];
     const mobile = cols[iMobile];
     if (!name || !mobile) continue;
-    const rawSource = (iSource >= 0 ? cols[iSource] : "WEBSITE")?.toUpperCase().replace(/\s+/g, "_") || "WEBSITE";
-    const source = (SOURCES.has(rawSource) ? rawSource : "OTHER") as LeadCreatePayload["source"];
+    const rawSource = (iSource >= 0 ? cols[iSource] : "WEBSITE") || "WEBSITE";
+    const source = normalizeImportSource(rawSource);
     rows.push({
       customerName: name,
       mobileNumber: mobile,
