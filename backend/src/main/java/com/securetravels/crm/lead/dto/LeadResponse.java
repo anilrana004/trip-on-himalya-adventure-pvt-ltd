@@ -44,7 +44,14 @@ public record LeadResponse(
         int dateFlexibilityDays,
         UUID activeBookingId,
         String activeBookingRef,
-        String activeBookingStatus
+        String activeBookingStatus,
+        String metaLeadId,
+        String metaFormId,
+        String metaCampaignId,
+        String metaAdId,
+        String utmSource,
+        String utmMedium,
+        String utmCampaign
 ) {
     /** Backward-compatible 31-arg constructor for existing callers and tests. */
     public LeadResponse(
@@ -62,6 +69,7 @@ public record LeadResponse(
                 accountId, status, heat, followUpDate, followUpAt, followUpNotes,
                 followUpCompletedAt, remarks, consentGiven, consentScope, consentCapturedAt,
                 lostReason, duplicateOfLeadId, lastContactedAt, callCount, createdAt, updatedAt,
-                null, null, 7, null, null, null);
+                null, null, 7, null, null, null,
+                null, null, null, null, null, null, null);
     }
 }

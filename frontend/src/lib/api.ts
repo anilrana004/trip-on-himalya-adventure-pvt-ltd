@@ -2452,6 +2452,15 @@ export const api = {
       { method: "POST" },
     ),
 
+  backfillMetaLeadgen: (params: { formId: string; pageId?: string; limit?: number }) =>
+    request<{
+      formId: string;
+      scanned: number;
+      queuedOrRetried: number;
+      skippedAlreadyHandled: number;
+      graphRows: number;
+    }>(`/api/marketing/meta/leadgen/backfill${qs(params)}`, { method: "POST" }),
+
   getMarketingOverview: (params: { range?: string; from?: string; to?: string } = {}) =>
     request<MarketingOverview>(`/api/marketing/overview${qs(params)}`),
 

@@ -947,7 +947,14 @@ public class LeadService {
                 lead.getDateFlexibilityDays(),
                 linkedBooking == null ? null : linkedBooking.getId(),
                 linkedBooking == null ? null : linkedBooking.getBookingRef(),
-                linkedBooking == null ? null : linkedBooking.getStatus().name());
+                linkedBooking == null ? null : linkedBooking.getStatus().name(),
+                lead.getMetaLeadId(),
+                lead.getMetaFormId(),
+                lead.getMetaCampaignId(),
+                lead.getMetaAdId(),
+                lead.getUtmSource(),
+                lead.getUtmMedium(),
+                lead.getUtmCampaign());
     }
 
     private Booking resolveActiveBooking(UUID leadId) {

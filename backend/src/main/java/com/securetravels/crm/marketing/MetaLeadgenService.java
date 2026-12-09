@@ -162,6 +162,74 @@ public class MetaLeadgenService {
         return events.findById(eventId).orElse(event);
     }
 
+    /**
+     * Historical Instant Form backfill. Lists leads for a Meta form via Graph
+     * pagination and runs the same idempotent ingest path as the webhook.
+     * Requires {@code leads_retrieval} plus Page lead access on the token.
+     * Does not invent lead rows when Graph denies form lead listing.
+     */
+    public Map<String, Object> backfillForm(String formId, String pageId, int maxLeads) {
+        if (formId == null || !formId.matches("[0-9]{5,64}")) {
+            throw new BadRequestException("formId must be a Meta numeric form id");
+        }
+        if (!props.getMeta().isLeadgenIngestEnabled()) {
+            throw new BadRequestException("META_LEADGEN_INGEST_ENABLED is false");
+        }
+        access.requireLeads();
+        int cap = Math.min(Math.max(maxLeads, 1), 500);
+        List<JsonNode> rows;
+        try {
+            rows = graph.getAllPages(
+                    "leadgen.form.leads",
+                    formId,
+                    formId + "/leads",
+                    Map.of("fields", "id,created_time,ad_id,adset_id,campaign_id,form_id", "limit", "50"),
+                    Math.max(1, (cap + 49) / 50),
+                    body -> body.path("data").elements());
+        } catch (MetaGraphException ex) {
+            throw new BadRequestException(
+                    "Meta refused form lead listing for form " + formId
+                            + ". Grant Page lead access (often pages_manage_ads / Page token) and retry. "
+                            + "Graph: " + sanitizeFailure(ex.getMessage()));
+        }
+        int scanned = 0;
+        int queued = 0;
+        int skipped = 0;
+        for (JsonNode row : rows) {
+            if (scanned >= cap) {
+                break;
+            }
+            scanned++;
+            String leadgenId = text(row, "id");
+            if (leadgenId == null || !leadgenId.matches("[0-9A-Za-z_-]{1,64}")) {
+                skipped++;
+                continue;
+            }
+            var existing = events.findByMetaLeadId(leadgenId);
+            if (existing.isPresent()) {
+                MetaLeadgenEvent.Status st = existing.get().getStatus();
+                if (st == MetaLeadgenEvent.Status.PROCESSED || st == MetaLeadgenEvent.Status.DUPLICATE) {
+                    skipped++;
+                    continue;
+                }
+            }
+            processLeadgen(
+                    leadgenId,
+                    pageId != null && !pageId.isBlank() ? pageId : text(row, "page_id"),
+                    text(row, "form_id") != null ? text(row, "form_id") : formId,
+                    text(row, "ad_id"),
+                    text(row, "adset_id"),
+                    text(row, "campaign_id"));
+            queued++;
+        }
+        return Map.of(
+                "formId", formId,
+                "scanned", scanned,
+                "queuedOrRetried", queued,
+                "skippedAlreadyHandled", skipped,
+                "graphRows", rows.size());
+    }
+
     private void tryProcess(MetaLeadgenEvent event) {
         try {
             if (!props.getMeta().configured()) {

@@ -111,4 +111,14 @@ public class MarketingAnalyticsController {
                 "leadId", updated.getLeadId() == null ? "" : updated.getLeadId().toString(),
                 "errorMessage", updated.getErrorMessage() == null ? "" : updated.getErrorMessage());
     }
+
+    @Operation(summary = "Backfill Instant Form leads from Meta Graph into CRM (idempotent)")
+    @PostMapping(path = "/meta/leadgen/backfill", produces = MediaType.APPLICATION_JSON_VALUE)
+    @PreAuthorize("hasAnyRole('ADMIN', 'CEO')")
+    public Map<String, Object> backfillMetaLeadgen(
+            @RequestParam String formId,
+            @RequestParam(required = false) String pageId,
+            @RequestParam(defaultValue = "100") int limit) {
+        return leadgen.backfillForm(formId, pageId, limit);
+    }
 }

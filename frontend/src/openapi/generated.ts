@@ -1445,6 +1445,25 @@ export interface components {
             createdAt?: string;
             /** Format: date-time */
             updatedAt?: string;
+            /** Format: uuid */
+            accountId?: string;
+            /** Format: uuid */
+            preferredBatchId?: string;
+            /** Format: date */
+            preferredBatchDate?: string;
+            /** Format: int32 */
+            dateFlexibilityDays?: number;
+            /** Format: uuid */
+            activeBookingId?: string;
+            activeBookingRef?: string;
+            activeBookingStatus?: string;
+            metaLeadId?: string;
+            metaFormId?: string;
+            metaCampaignId?: string;
+            metaAdId?: string;
+            utmSource?: string;
+            utmMedium?: string;
+            utmCampaign?: string;
         };
         UploadUrlRequest: {
             /** Format: uuid */
